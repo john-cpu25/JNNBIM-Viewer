@@ -12,6 +12,15 @@ async function openThatOpenArch(page: any) {
   await page.waitForTimeout(500);
 }
 
+/** Fills the view with the house: the sample also holds a stray object 37 m away. */
+async function frameHouse(page: any) {
+  await page.evaluate(() => {
+    const { viewer, getState } = (window as any).__jnn;
+    viewer.fitToView(getState().model.elements.filter((e: any) => /Wall|Slab/.test(e.category)).map((e: any) => e.id));
+  });
+  await page.waitForTimeout(1500);
+}
+
 test.describe('Mốc 5: Group H - Multi-select & Box Selection on ThatOpen', () => {
   test.setTimeout(90_000);
 
@@ -79,6 +88,7 @@ test.describe('Mốc 5: Group H - Multi-select & Box Selection on ThatOpen', () 
     // Kéo trái = kéo khung là hành vi preset Revit (Tiêu chuẩn dùng Ctrl + kéo, xem nav-v060.spec.ts)
     await useRevitPreset(page);
     await openThatOpenArch(page);
+    await frameHouse(page);
 
     const canvas = page.getByTestId('viewer-canvas');
     await expect(canvas).toBeVisible();
@@ -154,6 +164,7 @@ test.describe('Mốc 5: Group I - Measurement Tools on ThatOpen', () => {
 
   test('I1-I4: Toggle MeasurePanel with M key, place 2 points, change unit, clear, exit with Esc', async ({ page }) => {
     await openThatOpenArch(page);
+    await frameHouse(page);
 
     // Initial state: MeasurePanel is not visible
     const measurePanel = page.getByTestId('measure-panel');

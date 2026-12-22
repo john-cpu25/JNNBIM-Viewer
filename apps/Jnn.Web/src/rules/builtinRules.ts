@@ -3,6 +3,7 @@ import { elementBounds, isEmpty } from '../domain/bounds';
 
 /**
  * Mapping of IFC classes to their required BIM properties.
+ * Each name also accepts the spellings in PROPERTY_ALIASES.
  */
 export const REQUIRED_PROPERTIES_MAP: Record<string, string[]> = {
   IfcWall: ['Width'],
@@ -11,6 +12,19 @@ export const REQUIRED_PROPERTIES_MAP: Record<string, string[]> = {
   IfcColumn: ['Width', 'Depth'],
   IfcBeam: ['Width', 'Depth'],
 };
+
+/**
+ * Other names the same dimension has in authoring tools and in IFC quantity sets
+ * (Revit families use b/h/bf/d; Qto_SlabBaseQuantities stores thickness as Width).
+ */
+const PROPERTY_ALIASES: Record<string, string[]> = {
+  Width: ['b', 'bf', 'nominalwidth', 'overallwidth', 'thickness', 'diameter', 'chiều rộng', 'bề rộng', 'chiều dày'],
+  Depth: ['d', 'h', 'ht', 'height', 'nominalheight', 'overalldepth', 'diameter', 'chiều cao'],
+  Thickness: ['default thickness', 'nominalthickness', 'width', 'depth', 'chiều dày', 'bề dày', 'độ dày'],
+};
+
+/** Name given by the IFC importer to elements that have none, e.g. "IfcWall #123". */
+const IMPORTER_NAME = /^Ifc\w+ #\d+$/;
 
 /**
  * Helper to normalize IFC class names (e.g. 'wall' -> 'IfcWall', 'IfcWall' -> 'IfcWall').
@@ -29,12 +43,19 @@ function normalizeIfcClass(val: string): string {
   return 'Ifc' + base.charAt(0).toUpperCase() + base.slice(1);
 }
 
+/** True when R-PROP-01 checks this element's class. */
+export function hasRequiredProperties(el: { category?: string | null }): boolean {
+  return (REQUIRED_PROPERTIES_MAP[normalizeIfcClass(el.category ?? '')]?.length ?? 0) > 0;
+}
+
 export const NON_PHYSICAL_CLASSES = new Set([
   'IfcProject',
   'IfcSite',
   'IfcBuilding',
   'IfcBuildingStorey',
   'IfcSpace',
+  'IfcGrid',
+  'IfcAnnotation',
 ]);
 
 export function isNonPhysicalElement(el: { category?: string | null; ifcClass?: string | null }): boolean {
@@ -46,7 +67,9 @@ export function isNonPhysicalElement(el: { category?: string | null; ifcClass?: 
     lower === 'ifcsite' ||
     lower === 'ifcbuilding' ||
     lower === 'ifcbuildingstorey' ||
-    lower === 'ifcspace'
+    lower === 'ifcspace' ||
+    lower === 'ifcgrid' ||
+    lower === 'ifcannotation'
   );
 }
 
@@ -86,9 +109,8 @@ export const ruleMissingGeometry: RuleDefinition = {
           bounds.min[0] === bounds.max[0] &&
           bounds.min[1] === bounds.max[1] &&
           bounds.min[2] === bounds.max[2];
-      } else {
-        isBoxEmpty = true;
       }
+      // IFC elements carry no mesh refs: the importer's geometryStatus decides.
 
       const isStatusMissing = el.geometryStatus === 'missing' || el.geometryStatus === 'failed';
 
@@ -124,13 +146,14 @@ export const ruleUnassignedStorey: RuleDefinition = {
     const violations: RuleViolation[] = [];
 
     for (const el of ctx.elements) {
+      if (isNonPhysicalElement(el)) continue;
       const s = el.storey;
       const isUnassigned =
         s === null ||
         s === undefined ||
         s.trim() === '' ||
         s.toLowerCase() === 'none' ||
-        s.toLowerCase() === 'unassigned';
+        /^\(?unassigned\)?$/i.test(s.trim());
 
       if (isUnassigned) {
         violations.push({
@@ -165,9 +188,11 @@ export const ruleDefaultNaming: RuleDefinition = {
     const defaultPattern = /\b(generic|default|unnamed|copy)\b|^chưa đặt tên|^mô hình mặc định/i;
 
     for (const el of ctx.elements) {
+      // Revit names every exported grid system "Default Grid".
+      if (el.category?.toLowerCase() === 'ifcgrid') continue;
       const name = (el.name || '').trim();
       const nonPhysical = isNonPhysicalElement(el);
-      const isDefault = (!name && !nonPhysical) || (!!name && defaultPattern.test(name));
+      const isDefault = ((!name || IMPORTER_NAME.test(name)) && !nonPhysical) || (!!name && defaultPattern.test(name));
 
       if (isDefault) {
         violations.push({
@@ -217,13 +242,15 @@ export const ruleMissingRequiredProperty: RuleDefinition = {
 
       const existingPropNames = new Set<string>();
       for (const pset of propSets) {
-        for (const pName of Object.keys(pset.properties)) {
-          existingPropNames.add(pName.toLowerCase());
+        for (const [pName, value] of Object.entries(pset.properties)) {
+          if (value === null || value === undefined || value === '') continue;
+          existingPropNames.add(pName.trim().toLowerCase());
         }
       }
 
       for (const req of requiredProps) {
-        if (!existingPropNames.has(req.toLowerCase())) {
+        const accepted = [req.toLowerCase(), ...(PROPERTY_ALIASES[req] ?? [])];
+        if (!accepted.some((n) => existingPropNames.has(n))) {
           violations.push({
             ruleId: 'R-PROP-01',
             severity: 'Warning',
@@ -258,6 +285,7 @@ export const ruleDuplicateElements: RuleDefinition = {
       return violations;
     }
 
+    const modelIds = new Map(ctx.elements.map((el) => [el.id, el.modelId]));
     for (const clash of ctx.clashResults) {
       if (clash.type !== 'Duplicates') continue;
 
@@ -272,7 +300,7 @@ export const ruleDuplicateElements: RuleDefinition = {
         elementId: String(clash.aId),
         elementName: nameA,
         globalId: guidA,
-        modelId: '',
+        modelId: modelIds.get(String(clash.aId)) ?? '',
         message: `Phần tử '${nameA}' trùng lặp với '${nameB}' (khoảng cách ${dist}m)`,
         messageEn: `Element '${nameA}' duplicates '${nameB}' (distance ${dist}m)`,
       });

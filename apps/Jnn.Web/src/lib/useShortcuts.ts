@@ -14,6 +14,9 @@ const KEYMAP: Record<string, CommandId> = {
   p: 'projection',
   g: 'toggleGrid',
   m: 'toggleMeasure',
+  v: 'saveView',
+  c: 'sectionSmallBox',
+  t: 'togglePlan',
   escape: 'clear',
 };
 
@@ -51,7 +54,7 @@ export function useShortcuts(state: AppState, dispatch: Dispatch<Action>, viewer
       const { state: s, viewer: v } = ref.current;
       const preset = PRESET_KEYS[key];
       if (preset) {
-        v?.setViewPreset(preset);
+        if (!s.plan) v?.setViewPreset(preset);
         e.preventDefault();
         return;
       }

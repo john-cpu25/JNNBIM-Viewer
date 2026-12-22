@@ -7,6 +7,7 @@
  * rather than silently doing nothing.
  */
 import type { JnnElement, JnnModel, PropertySet } from '../domain/model';
+import type { SerializedElementPayload } from '../clash/clash.worker';
 
 export type Vec3 = [number, number, number];
 
@@ -35,7 +36,8 @@ export type ViewerCapability =
   | 'xray'
   | 'measure'
   | 'walk'
-  | 'autoRotate';
+  | 'autoRotate'
+  | 'plan';
 
 export type ViewPreset =
   | 'iso'
@@ -71,18 +73,22 @@ export interface CameraState {
   position: Vec3;
   target: Vec3;
   projection: 'perspective' | 'orthographic';
+  /** Orthographic only: height of the view in metres, i.e. the zoom. */
+  viewHeight?: number;
 }
 
 /**
- * - 'standard' (mặc định từ v0.6.0): kéo trái xoay quanh tâm màn hình, kéo giữa/phải pan,
+ * - 'autodesk' (mặc định): như Autodesk Viewer. Kéo trái xoay, kéo giữa/phải pan, cuộn zoom theo
+ *   con trỏ; tâm xoay là cấu kiện đang chọn, rồi đến điểm trên mô hình dưới con trỏ.
+ * - 'standard': kéo trái xoay quanh tâm màn hình, kéo giữa/phải pan,
  *   cuộn zoom vào giữa màn hình có quán tính nhẹ, Ctrl + kéo trái = kéo khung chọn.
  * - 'revit': Shift + kéo trái/giữa xoay quanh con trỏ/vùng chọn, kéo trái = kéo khung chọn.
  * - 'classic': kéo trái xoay quanh con trỏ/vùng chọn.
  */
-export type NavigationPreset = 'standard' | 'revit' | 'classic';
+export type NavigationPreset = 'autodesk' | 'standard' | 'revit' | 'classic';
 
 export interface NavigationSettings {
-  preset: NavigationPreset;        // default 'standard'
+  preset: NavigationPreset;        // default 'autodesk'
   rotateSpeed: number;             // 0.1–1.0, default 0.4
   zoomSpeed: number;               // 0.3–2.0, default 1.0
   orbitAroundCursor: boolean;      // default true
@@ -91,7 +97,7 @@ export interface NavigationSettings {
 }
 
 export const DEFAULT_NAV: NavigationSettings = {
-  preset: 'standard',
+  preset: 'autodesk',
   rotateSpeed: 0.4,
   zoomSpeed: 1.0,
   orbitAroundCursor: true,
@@ -101,6 +107,11 @@ export const DEFAULT_NAV: NavigationSettings = {
 
 export type SectionAxis = 'x' | 'y' | 'z';
 
+/**
+ * `rotation` (degrees) turns the section's X and Y axes about the vertical through the origin, so
+ * a cut can run along a building that stands at an angle to its file. `offset`, `min` and `max`
+ * are measured along the turned axes. Left out: the axes of the file.
+ */
 export type SectionSpec =
   | {
       kind: 'plane';
@@ -109,8 +120,9 @@ export type SectionSpec =
       offset: number;
       /** false: keep the side with coordinates below `offset`. */
       flipped: boolean;
+      rotation?: number;
     }
-  | { kind: 'box'; min: Vec3; max: Vec3 };
+  | { kind: 'box'; min: Vec3; max: Vec3; rotation?: number };
 
 export interface Bounds {
   min: Vec3;
@@ -177,11 +189,15 @@ export interface ViewerEvents {
   pick: { result: PickResult | null; additive: boolean };
   hover: { elementId: string | null };
   cameraChange: CameraState;
+  /** The viewer changed the projection by itself. */
+  projectionChange: { projection: CameraState['projection'] };
   navHint: { kind: 'holdShiftToOrbit' };
   sectionEdit: { spec: SectionSpec; phase: 'drag' | 'end'; handle?: string };
   fpsStats: FpsStats;
   boxSelect: BoxSelectEvent;
   measureChange: { items: MeasureItem[] };
+  /** Right click without dragging. Coordinates are client pixels. */
+  contextMenu: { x: number; y: number; elementId: string | null };
   walkModeChange: { enabled: boolean };
 }
 
@@ -205,19 +221,33 @@ export interface ViewerAdapter {
   removeModel?(modelId: string): AdapterResult;
   setModelVisibility?(modelId: string, visible: boolean): AdapterResult;
   fitToModel?(modelId: string): AdapterResult;
-  getModelBounds(modelId?: string): AdapterResult<Bounds>;
+  /** `rotation`: measure along axes turned by this many degrees, as a section does. */
+  getModelBounds(modelId?: string, rotation?: number): AdapterResult<Bounds>;
 
   select(ids: readonly string[]): AdapterResult;
   getProperties(
     id: string,
   ): AdapterResult<{ element: JnnElement; propertySets: PropertySet[] }> | Promise<AdapterResult<{ element: JnnElement; propertySets: PropertySet[] }>>;
 
+  /** Property sets of many elements at once, for model-wide checks. */
+  getPropertySets?(ids: readonly string[]): Promise<Map<string, PropertySet[]>>;
+  /** Bounding boxes in model coordinates. Elements without geometry are left out. */
+  getElementBoxes?(ids: readonly string[]): Promise<Map<string, Bounds>>;
+  /** Bounds of some elements together, along axes turned by `rotation` degrees. Null without geometry. */
+  getBoundsOf?(ids: readonly string[], rotation?: number): Promise<Bounds | null>;
+  /** Triangle meshes in model coordinates. Elements without geometry are left out. */
+  extractElementGeometries?(ids: readonly string[]): Promise<SerializedElementPayload[]>;
+
   setHidden(ids: readonly string[]): AdapterResult;
   /** Empty array clears isolation. */
   isolate(ids: readonly string[]): AdapterResult;
 
   fitToView(ids?: readonly string[]): AdapterResult;
-  setViewPreset(preset: ViewPreset): AdapterResult;
+  /**
+   * Views face the building's own sides; `trueNorth` takes the axes of the file instead.
+   * A view straight at a side is flat (orthographic) until the camera is turned away from it.
+   */
+  setViewPreset(preset: ViewPreset, options?: { animate?: boolean; trueNorth?: boolean }): AdapterResult;
   setCamera(camera: CameraState, animate?: boolean): AdapterResult;
   getCamera(): AdapterResult<CameraState>;
   setProjection(projection: CameraState['projection']): AdapterResult;
@@ -226,6 +256,12 @@ export interface ViewerAdapter {
   setAutoRotate?(on: boolean): AdapterResult;
   /** Rotate camera around current pivot in radians. Used for ViewCube drag. */
   orbitBy?(deltaAzimuth: number, deltaPolar: number, animate?: boolean): AdapterResult;
+  /**
+   * Flat plan: orthographic, straight from above, rotation locked, left drag pans.
+   * Leaving only unlocks the camera; the caller puts back the view it wants.
+   * `rotation` (degrees) is the direction of the model that runs to the right on screen.
+   */
+  setPlanMode?(on: boolean, rotation?: number): AdapterResult;
   /** Prepare camera controls for an orbit gesture (e.g. ViewCube drag). Sets orbit point to selection center if active. */
   beginOrbit?(): AdapterResult | void;
 

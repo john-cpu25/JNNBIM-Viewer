@@ -34,7 +34,7 @@ test.describe('Mốc 4: UI Polish, Revit Navigation, ViewCube, Section Box, i18n
 
     const presetSelect = page.getByTestId('nav-preset-select');
     await expect(presetSelect).toBeVisible();
-    await expect(presetSelect).toHaveValue('standard');
+    await expect(presetSelect).toHaveValue('autodesk');
 
     // Switch to Classic preset
     await presetSelect.selectOption('classic');

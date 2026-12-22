@@ -1,5 +1,5 @@
 import type { FederatedModel, JnnElement, JnnModel } from '../domain/model';
-import { createFederatedModel, indexElements } from '../domain/model';
+import { createFederatedModel, indexElements, storeyZ } from '../domain/model';
 import {
   allBranchIds,
   ancestorIds,
@@ -10,9 +10,12 @@ import {
 } from '../domain/tree';
 import { EMPTY_VISIBILITY, hide, isolate, show, toggleGroup, type VisibilityState } from '../domain/visibility';
 import { boundsOf, isEmpty } from '../domain/bounds';
-import { boxForStorey } from '../viewer/sectionMath';
+import { boxForStorey, cubeAround, planBox } from '../viewer/sectionMath';
+import { turnedBy } from '../viewer/turnedBounds';
 import {
   DEFAULT_NAV,
+  type Bounds,
+  type CameraState,
   type MeasureItem,
   type MeasureSettings,
   type MeasureTool,
@@ -22,7 +25,8 @@ import {
   type Vec3,
 } from '../viewer/ViewerAdapter';
 import { loadSavedMeasureSettings, saveMeasureSettings } from '../lib/measure';
-import { loadSavedViews, saveSavedViews, MAX_SAVED_VIEWS, type SavedView } from '../lib/savedViews';
+import { loadSavedViews, mergeSavedViews, saveSavedViews, MAX_SAVED_VIEWS, type SavedView } from '../lib/savedViews';
+import { currentLocale, translate } from '../i18n';
 import { loadAutoRotate, saveAutoRotate } from '../lib/autoRotatePref';
 
 export type Theme = 'light' | 'dark';
@@ -32,6 +36,13 @@ export interface Notice {
   id: number;
   tone: 'info' | 'warning' | 'error';
   text: string;
+}
+
+/** Remembered section box; `rotation` as in SectionSpec. */
+interface SectionBox {
+  min: Vec3;
+  max: Vec3;
+  rotation?: number;
 }
 
 export interface AppState {
@@ -49,8 +60,13 @@ export interface AppState {
   section: SectionSpec | null;
   sectionFrameVisible: boolean;
   sectionPickMode: boolean;
-  initialSectionBox: { min: Vec3; max: Vec3 } | null;
-  lastSectionBox: Record<string, { min: Vec3; max: Vec3 }>;
+  /** What a pick places: a plane on the clicked face or a small box around the clicked point. */
+  sectionPickKind: 'plane' | 'box';
+  /** Side of the small section box, metres. */
+  smallBoxSize: number;
+  plan: PlanState | null;
+  initialSectionBox: SectionBox | null;
+  lastSectionBox: Record<string, SectionBox>;
   lastSectionPlane: Record<string, Extract<SectionSpec, { kind: 'plane' }>>;
   xray: boolean;
   projection: 'perspective' | 'orthographic';
@@ -75,6 +91,22 @@ export interface AppState {
   walkMode: boolean;
 }
 
+/** Flat plan of one storey, and what to go back to when it is closed. */
+export interface PlanState {
+  /** null when the model has no storeys: the plan is then cut at the default height. */
+  storeyId: string | null;
+  /** Cut height above the floor, metres. */
+  cutHeight: number;
+  /** What points up the sheet: the building's own north (square to its walls) or true north. */
+  north: 'project' | 'true';
+  /** Whole model, along the building's axes. */
+  bounds: Bounds;
+  previous: { camera: CameraState | null; section: SectionSpec | null; projection: AppState['projection'] };
+}
+
+export const DEFAULT_CUT_HEIGHT = 1.2;
+export const SMALL_BOX_SIZES = [2, 4, 6, 10] as const;
+
 export type Action =
   | { type: 'select'; ids: string[]; mode?: 'replace' | 'toggle' | 'add'; reveal?: boolean }
   | { type: 'clearSelection' }
@@ -91,7 +123,11 @@ export type Action =
   | { type: 'setSearch'; query: string }
   | { type: 'setSection'; section: SectionSpec | null; origin?: 'clash' | 'user' }
   | { type: 'setSectionFrameVisible'; visible: boolean }
-  | { type: 'setSectionPickMode'; on: boolean }
+  | { type: 'setSectionPickMode'; on: boolean; kind?: AppState['sectionPickKind'] }
+  | { type: 'setSmallBoxSize'; size: number }
+  | { type: 'enterPlan'; bounds: Bounds; camera: CameraState | null; storeyId?: string }
+  | { type: 'setPlan'; storeyId?: string; cutHeight?: number; north?: PlanState['north'] }
+  | { type: 'exitPlan' }
   | { type: 'toggleXray' }
   | { type: 'setXray'; enabled: boolean }
   | { type: 'setProjection'; projection: AppState['projection'] }
@@ -102,8 +138,9 @@ export type Action =
   | { type: 'addSavedView'; view: SavedView }
   | { type: 'deleteSavedView'; id: string }
   | { type: 'renameSavedView'; id: string; name: string }
+  | { type: 'noteSavedView'; id: string; note: string }
   | { type: 'applySavedView'; view: SavedView }
-  | { type: 'selectStorey'; storeyId: string | null; ghostOthers?: boolean; applySection?: boolean }
+  | { type: 'selectStorey'; storeyId: string | null; ghostOthers?: boolean; applySection?: boolean; section?: SectionSpec }
   | { type: 'setWalkMode'; enabled: boolean }
   | { type: 'toggleWalkMode' }
   | { type: 'toggleGrid' }
@@ -129,20 +166,21 @@ export type Action =
 
 let noticeSeq = 1;
 
-/** Phiên bản dữ liệu `jnn-nav-settings`. v2 (v0.6.0): preset mặc định đổi sang 'standard'. */
-export const NAV_SETTINGS_VERSION = 2;
-const NAV_PRESETS: readonly NavigationSettings['preset'][] = ['standard', 'revit', 'classic'];
+/** Phiên bản dữ liệu `jnn-nav-settings`. v3: preset mặc định đổi từ 'standard' sang 'autodesk'. */
+export const NAV_SETTINGS_VERSION = 3;
+const NAV_PRESETS: readonly NavigationSettings['preset'][] = ['autodesk', 'standard', 'revit', 'classic'];
 
 /**
- * Đọc cài đặt điều hướng đã lưu. Bản lưu cũ (không có `version` hoặc < 2) được chuyển sang
- * preset 'standard', giữ các giá trị khác (tốc độ xoay / zoom…), rồi lưu lại với version 2.
+ * Đọc cài đặt điều hướng đã lưu. Bản lưu cũ đang dùng preset mặc định của lúc đó (v1: 'revit',
+ * v2: 'standard') được chuyển sang 'autodesk', giữ tốc độ xoay / zoom. Preset người dùng tự chọn
+ * ở v2 ('revit', 'classic') giữ nguyên.
  */
 export function migrateNavSettings(raw: unknown): { settings: NavigationSettings; migrated: boolean } {
   if (!raw || typeof raw !== 'object') return { settings: structuredClone(DEFAULT_NAV), migrated: false };
   const { version, ...rest } = raw as Partial<NavigationSettings> & { version?: number };
   const merged: NavigationSettings = { ...DEFAULT_NAV, ...rest };
   const migrated = typeof version !== 'number' || version < NAV_SETTINGS_VERSION;
-  if (migrated) merged.preset = 'standard';
+  if (migrated && (version !== 2 || merged.preset === 'standard')) merged.preset = DEFAULT_NAV.preset;
   if (!NAV_PRESETS.includes(merged.preset)) merged.preset = DEFAULT_NAV.preset;
   return { settings: merged, migrated };
 }
@@ -165,7 +203,45 @@ function loadSavedNav(): NavigationSettings {
   return structuredClone(DEFAULT_NAV);
 }
 
+const PANELS_KEY = 'jnn-panels';
+
+function loadPanels(): { explorer: boolean; properties: boolean } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PANELS_KEY) ?? '{}');
+    return { explorer: saved.explorer !== false, properties: saved.properties !== false };
+  } catch {
+    return { explorer: true, properties: true };
+  }
+}
+
+function savePanels(state: AppState) {
+  try {
+    localStorage.setItem(PANELS_KEY, JSON.stringify({ explorer: state.explorerOpen, properties: state.propertiesOpen }));
+  } catch {}
+}
+
+/** Storage key of the saved views: one list per set of open models, whatever order they were opened in. */
+export function savedViewsKey(models: readonly { modelId: string }[]): string {
+  return models.map((m) => m.modelId).filter((id) => id !== 'empty').sort().join('+') || 'default';
+}
+
+/** New list of saved views, stored right away. A full browser storage must not lose views silently. */
+function withSavedViews(state: AppState, views: SavedView[]): AppState {
+  const next = { ...state, savedViews: views };
+  if (saveSavedViews(savedViewsKey(state.models), views)) return next;
+  return reducer(next, { type: 'notify', tone: 'error', text: translate('savedViews.storageFull', undefined, currentLocale()) });
+}
+
+/** Section box of the plan, kept in step with its storey and cut height. */
+function withPlan(state: AppState, plan: PlanState): AppState {
+  const storey = state.model.storeys.find((s) => s.id === plan.storeyId);
+  const floor = storey ? storeyZ(storey) : defaultPlane('z', plan.bounds).offset - DEFAULT_CUT_HEIGHT;
+  const box = planBox(floor, plan.cutHeight, plan.bounds);
+  return { ...state, plan, section: { kind: 'box', ...box, ...turnedBy(state.model.projectRotation) } };
+}
+
 export function createInitialState(model: JnnModel, theme: Theme): AppState {
+  const panels = loadPanels();
   const fed: FederatedModel = {
     modelId: model.modelId,
     name: model.name,
@@ -191,14 +267,17 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     section: null,
     sectionFrameVisible: true,
     sectionPickMode: false,
+    sectionPickKind: 'plane',
+    smallBoxSize: 4,
+    plan: null,
     initialSectionBox: null,
     lastSectionBox: {},
     lastSectionPlane: {},
     xray: false,
     projection: 'perspective',
     theme,
-    explorerOpen: true,
-    propertiesOpen: true,
+    explorerOpen: panels.explorer,
+    propertiesOpen: panels.properties,
     rightTab: 'properties',
     gridVisible: true,
     navigation: loadSavedNav(),
@@ -211,7 +290,7 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     measurements: [],
     measurementsVisible: true,
     measurePanelOpen: false,
-    savedViews: loadSavedViews(model.modelId || model.name || 'default'),
+    savedViews: loadSavedViews(savedViewsKey(models)),
     selectedStoreyId: null,
     walkMode: false,
   };
@@ -289,11 +368,12 @@ export function reducer(state: AppState, action: Action): AppState {
       if (!section) {
         initialSectionBox = null;
       } else if (section.kind === 'box') {
+        const remembered = { min: section.min, max: section.max, ...turnedBy(section.rotation) };
         if (!initialSectionBox || state.section?.kind !== 'box') {
-          initialSectionBox = { min: section.min, max: section.max };
+          initialSectionBox = remembered;
         }
         if (action.origin !== 'clash') {
-          lastSectionBox[modelKey] = { min: section.min, max: section.max };
+          lastSectionBox[modelKey] = remembered;
         }
       } else if (section.kind === 'plane') {
         lastSectionPlane[modelKey] = section;
@@ -302,6 +382,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         section,
+        // A plan is a section of its own: any other section ends it.
+        plan: null,
         initialSectionBox,
         lastSectionBox,
         lastSectionPlane,
@@ -310,13 +392,44 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'setSectionFrameVisible':
       return { ...state, sectionFrameVisible: action.visible };
     case 'setSectionPickMode':
-      return { ...state, sectionPickMode: action.on };
+      return { ...state, sectionPickMode: action.on, sectionPickKind: action.kind ?? 'plane' };
+    case 'setSmallBoxSize': {
+      const next = { ...state, smallBoxSize: action.size };
+      if (state.section?.kind !== 'box') return next;
+      const { min, max } = state.section;
+      const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+      return reducer(next, { type: 'setSection', section: { ...state.section, ...cubeAround(center, action.size) } });
+    }
+    case 'enterPlan':
+      return withPlan(
+        { ...state, projection: 'orthographic', sectionPickMode: false },
+        {
+          storeyId: action.storeyId ?? state.selectedStoreyId ?? defaultStorey(state.model.storeys)?.id ?? null,
+          cutHeight: DEFAULT_CUT_HEIGHT,
+          north: 'project',
+          bounds: action.bounds,
+          previous: { camera: action.camera, section: state.section, projection: state.projection },
+        },
+      );
+    case 'setPlan':
+      return state.plan
+        ? withPlan(state, {
+            ...state.plan,
+            storeyId: action.storeyId ?? state.plan.storeyId,
+            cutHeight: action.cutHeight ?? state.plan.cutHeight,
+            north: action.north ?? state.plan.north,
+          })
+        : state;
+    case 'exitPlan':
+      return state.plan
+        ? { ...state, plan: null, section: state.plan.previous.section, projection: state.plan.previous.projection }
+        : state;
     case 'toggleXray':
       return { ...state, xray: !state.xray };
     case 'setXray':
       return { ...state, xray: action.enabled };
     case 'setProjection':
-      return { ...state, projection: action.projection };
+      return state.plan ? state : { ...state, projection: action.projection };
     case 'toggleGrid':
       return { ...state, gridVisible: !state.gridVisible };
     case 'setGridVisible':
@@ -342,7 +455,9 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, theme: action.theme };
     case 'togglePanel': {
       const key = action.panel === 'explorer' ? 'explorerOpen' : 'propertiesOpen';
-      return { ...state, [key]: action.open ?? !state[key] };
+      const next = { ...state, [key]: action.open ?? !state[key] };
+      savePanels(next);
+      return next;
     }
     case 'setRightTab':
       return { ...state, rightTab: action.tab, propertiesOpen: true };
@@ -390,8 +505,12 @@ export function reducer(state: AppState, action: Action): AppState {
       };
       return {
         ...state,
+        // The new model may reach outside the plan's cut.
+        ...(state.plan ? { plan: null, section: state.plan.previous.section } : {}),
         model: combined,
         models: nextModels,
+        // Views saved for this set of models earlier, plus the ones made since opening the first model.
+        savedViews: mergeSavedViews(state.savedViews, loadSavedViews(savedViewsKey(nextModels))),
         byId,
         trees,
         expanded: { spatial: defaultExpanded(trees.spatial), category: defaultExpanded(trees.category) },
@@ -409,6 +528,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         model: combined,
         models: nextModels,
+        savedViews: loadSavedViews(savedViewsKey(nextModels)),
         byId,
         trees,
         selection: state.selection.filter((id) => byId.has(id)),
@@ -455,31 +575,24 @@ export function reducer(state: AppState, action: Action): AppState {
         measureTool: !action.open ? null : (state.measureTool ?? 'length'),
       };
     case 'setSavedViews': {
-      const modelKey = state.model.modelId || state.model.name || 'default';
-      saveSavedViews(modelKey, action.views);
-      return { ...state, savedViews: action.views };
+      return withSavedViews(state, action.views);
     }
     case 'addSavedView': {
-      const modelKey = state.model.modelId || state.model.name || 'default';
       const nextViews = [action.view, ...state.savedViews.filter((v) => v.id !== action.view.id)].slice(0, MAX_SAVED_VIEWS);
-      saveSavedViews(modelKey, nextViews);
-      return { ...state, savedViews: nextViews };
+      return withSavedViews(state, nextViews);
     }
     case 'deleteSavedView': {
-      const modelKey = state.model.modelId || state.model.name || 'default';
-      const remainingViews = state.savedViews.filter((v) => v.id !== action.id);
-      saveSavedViews(modelKey, remainingViews);
-      return { ...state, savedViews: remainingViews };
+      return withSavedViews(state, state.savedViews.filter((v) => v.id !== action.id));
     }
     case 'renameSavedView': {
-      const modelKey = state.model.modelId || state.model.name || 'default';
-      const renamedViews = state.savedViews.map((v) => (v.id === action.id ? { ...v, name: action.name } : v));
-      saveSavedViews(modelKey, renamedViews);
-      return { ...state, savedViews: renamedViews };
+      return withSavedViews(state, state.savedViews.map((v) => (v.id === action.id ? { ...v, name: action.name } : v)));
     }
+    case 'noteSavedView':
+      return withSavedViews(state, state.savedViews.map((v) => (v.id === action.id ? { ...v, note: action.note } : v)));
     case 'applySavedView': {
       return {
         ...state,
+        plan: null,
         section: action.view.section,
         visibility: {
           hidden: new Set(action.view.visibility.hidden),
@@ -505,8 +618,8 @@ export function reducer(state: AppState, action: Action): AppState {
         .filter((e) => (name && e.storey === name) || e.storey === action.storeyId)
         .map((e) => e.id);
       const nextVis = isolate(ids);
-      let nextSection = state.section;
-      if (action.applySection && s) {
+      let nextSection = action.section ?? state.section;
+      if (action.applySection && s && !action.section) {
         const idx = state.model.storeys.findIndex((st) => st.id === action.storeyId);
         const b = boundsOf(state.model.elements);
         if (!isEmpty(b)) {
@@ -516,6 +629,7 @@ export function reducer(state: AppState, action: Action): AppState {
       }
       return {
         ...state,
+        plan: null,
         selectedStoreyId: action.storeyId,
         visibility: nextVis,
         xray: Boolean(action.ghostOthers),
@@ -539,43 +653,32 @@ export function reducer(state: AppState, action: Action): AppState {
   }
 }
 
+/** Storey shown first: the ground floor by name, else the one closest above elevation 0. */
+export function defaultStorey<T extends { elevation: number; z?: number; name?: string }>(storeys: readonly T[]): T | undefined {
+  const sorted = storeys
+    .filter((s) => typeof s.elevation === 'number' && !isNaN(s.elevation))
+    .sort((a, b) => storeyZ(a) - storeyZ(b));
+  return (
+    sorted.find((s) => /first|ground|tầng 1|level 1/i.test(s.name ?? '')) ??
+    sorted.find((s) => s.elevation >= -0.5 && s.elevation <= 1.5) ??
+    sorted.find((s) => s.elevation >= -0.5) ??
+    sorted[0]
+  );
+}
+
 /** Default section plane for an axis: through the middle of the model, or 1.2m above ground storey for Z. */
 export function defaultPlane(
   axis: SectionAxis,
   bounds: { min: Vec3; max: Vec3 },
-  storeys?: Array<{ elevation: number; name?: string }>
+  storeys: readonly { elevation: number; z?: number; name?: string }[] = [],
 ): Extract<SectionSpec, { kind: 'plane' }> {
   const i = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
-  const mid = (bounds.min[i]! + bounds.max[i]!) / 2;
-
-  let offset = mid;
+  let offset = (bounds.min[i] + bounds.max[i]) / 2;
   if (axis === 'z') {
-    if (storeys && storeys.length > 0) {
-      // Find ground floor / first floor with elevation >= -0.5m, or closest to 0
-      const validStoreys = storeys
-        .filter((s) => typeof s.elevation === 'number' && !isNaN(s.elevation))
-        .sort((a, b) => a.elevation - b.elevation);
-
-      if (validStoreys.length > 0) {
-        // Priority 1: Storey named "First Floor", "Ground", "Tầng 1", or elevation in [-0.5m, 1.5m]
-        const groundStorey =
-          validStoreys.find((s) => {
-            const name = (s.name || '').toLowerCase();
-            return name.includes('first') || name.includes('ground') || name.includes('tầng 1') || name.includes('level 1');
-          }) ??
-          validStoreys.find((s) => s.elevation >= -0.5 && s.elevation <= 1.5) ??
-          validStoreys.find((s) => s.elevation >= -0.5) ??
-          validStoreys[0];
-
-        if (groundStorey) {
-          offset = groundStorey.elevation + 1.2;
-        }
-      }
-    } else {
-      // Fallback if no storey data: if min Z is underground (footings/piles), use 1.2m, else min[2] + 1.2m
-      offset = bounds.min[2] < -0.5 ? 1.2 : bounds.min[2] + 1.2;
-    }
+    const ground = defaultStorey(storeys);
+    if (ground) offset = storeyZ(ground) + DEFAULT_CUT_HEIGHT;
+    // No storey data: with footings or piles below ground, cut above 0, else above the lowest point.
+    else if (storeys.length === 0) offset = bounds.min[2] < -0.5 ? DEFAULT_CUT_HEIGHT : bounds.min[2] + DEFAULT_CUT_HEIGHT;
   }
-
   return { kind: 'plane', axis, offset: Math.round(offset * 100) / 100, flipped: false };
 }

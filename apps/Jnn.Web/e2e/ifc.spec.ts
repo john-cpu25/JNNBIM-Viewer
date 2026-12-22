@@ -310,20 +310,18 @@ test.describe('IFC Viewer with That Open Adapter', () => {
     await expect(sectionPanel).toBeVisible();
     await expect.poll(async () => (await page.evaluate(() => window.__jnn!.viewer.debugState())).clipPlaneCount).toBe(1);
 
-    // Verify initial default offset is already 1.20 m based on architectural ground floor (FIX-B6)
-    await expect(page.getByTestId('section-offset')).toHaveText('1.20 m');
+    // Verify the default cut is already 1.2 m above the ground floor, which the viewer shows at z = -0.90 m
+    await expect(page.getByTestId('section-offset')).toHaveText('0.30 m');
 
-    // 2. Click groundfloor storey button (elev 0 + 1.2m = 1.20 m)
-    const storeyBtn = sectionPanel.getByRole('button', { name: '00 groundfloor', exact: true });
-    await expect(storeyBtn).toBeVisible();
-    await storeyBtn.click();
+    // 2. Choose the ground floor storey (-0.90 m + 1.2 m = 0.30 m)
+    await sectionPanel.getByTestId('section-storey').selectOption({ label: '00 groundfloor' });
 
-    // Verify offset displays 1.20 m
-    await expect(page.getByTestId('section-offset')).toHaveText('1.20 m');
+    // Same cut
+    await expect(page.getByTestId('section-offset')).toHaveText('0.30 m');
 
-    // Verify geometric clipping: roof (z > 1.2) is clipped; floor (z < 1.2) is kept
+    // Verify geometric clipping: above the cut is clipped, below is kept
     const roofClipped = await page.evaluate(() => (window.__jnn!.viewer as any).isPointClipped([0, 0, 3.5]));
-    const floorClipped = await page.evaluate(() => (window.__jnn!.viewer as any).isPointClipped([0, 0, 0.5]));
+    const floorClipped = await page.evaluate(() => (window.__jnn!.viewer as any).isPointClipped([0, 0, 0]));
     expect(roofClipped).toBe(true);
     expect(floorClipped).toBe(false);
 
@@ -341,7 +339,7 @@ test.describe('IFC Viewer with That Open Adapter', () => {
 
     // Now roof (z > 1.2) is kept, floor (z < 1.2) is clipped
     const roofFlipped = await page.evaluate(() => (window.__jnn!.viewer as any).isPointClipped([0, 0, 3.5]));
-    const floorFlipped = await page.evaluate(() => (window.__jnn!.viewer as any).isPointClipped([0, 0, 0.5]));
+    const floorFlipped = await page.evaluate(() => (window.__jnn!.viewer as any).isPointClipped([0, 0, 0]));
     expect(roofFlipped).toBe(false);
     expect(floorFlipped).toBe(true);
 

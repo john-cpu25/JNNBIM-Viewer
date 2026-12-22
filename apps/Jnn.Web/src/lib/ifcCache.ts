@@ -1,6 +1,14 @@
 import type { JnnModel } from '../domain/model';
 
+/**
+ * Version of the cached `jnnModel` content. Increase it whenever `mapIfcToJnnModel`
+ * changes its output, so files opened before the change are parsed again.
+ */
+export const IFC_CACHE_VERSION = 2;
+
 export interface CachedIfcModel {
+  /** Set by `saveCachedIfcModel`; missing on records written before versioning. */
+  version?: number;
   sha256: string;
   filename: string;
   fileSize: number;
@@ -82,7 +90,7 @@ export async function getCachedIfcModel(sha256: string): Promise<CachedIfcModel 
       const req = store.get(sha256);
       req.onsuccess = () => {
         const result = req.result as CachedIfcModel | undefined;
-        resolve(result || null);
+        resolve(result?.version === IFC_CACHE_VERSION ? result : null);
       };
       req.onerror = () => resolve(null);
     });
@@ -99,7 +107,7 @@ export async function saveCachedIfcModel(record: CachedIfcModel): Promise<boolea
     return await new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(record);
+      const req = store.put({ ...record, version: IFC_CACHE_VERSION });
       req.onsuccess = () => resolve(true);
       req.onerror = () => {
         console.warn('[ifcCache] saveCachedIfcModel error:', req.error);

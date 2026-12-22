@@ -43,14 +43,15 @@ export async function extractElementGeometry(
   const meshesPerItem = await model.getItemsGeometry(localIds);
   const results: ElementGeometryData[] = [];
 
-  for (let i = 0; i < localIds.length; i++) {
-    const localId = localIds[i];
-    if (localId === undefined) continue;
-
+  for (let i = 0; i < meshesPerItem.length; i++) {
     const meshes = meshesPerItem[i];
     if (!meshes || meshes.length === 0) {
       continue;
     }
+    // That Open leaves out items without geometry, so the result is not aligned
+    // with `localIds`: the id must come from the mesh itself.
+    const localId = meshes[0]?.localId ?? localIds[i];
+    if (localId === undefined) continue;
 
     // First pass: compute total vertex and index counts across all meshes for this element
     let totalVertices = 0;

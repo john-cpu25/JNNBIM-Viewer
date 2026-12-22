@@ -26,11 +26,26 @@ Chào mừng bạn đến với **JNN BIM Viewer** — Trình xem và phân tíc
 
 ## 2. ĐIỀU HƯỚNG 3D & KHAI THÁC DỮ LIỆU MÔ HÌNH
 
-### 2.0. Điều hướng mặc định "Tiêu chuẩn" & Tự xoay (v0.6.0)
+### 2.0. Điều hướng mặc định kiểu Autodesk Viewer & Tự xoay
 
-Từ v0.6.0, sơ đồ chuột mặc định là **Tiêu chuẩn**. Máy đã lưu sơ đồ Revit từ bản cũ sẽ được chuyển sang Tiêu chuẩn **một lần**. Muốn dùng lại kiểu cũ: **Cài đặt** → **Điều hướng** → chọn **Revit** hoặc **Cổ điển**.
+Sơ đồ chuột mặc định là **Autodesk Viewer**. Máy đang dùng sơ đồ Tiêu chuẩn được chuyển sang **một lần**. Muốn dùng lại kiểu cũ: **Cài đặt** → **Điều hướng** → chọn **Tiêu chuẩn**, **Revit** hoặc **Cổ điển**.
 
-| Thao tác | Sơ đồ Tiêu chuẩn (mặc định) |
+| Thao tác | Sơ đồ Autodesk (mặc định) |
+|---|---|
+| **Xoay** | Kéo chuột trái. Tâm xoay (chấm tròn) lần lượt là: cấu kiện đang chọn nếu còn trong khung nhìn → điểm trên mô hình dưới con trỏ → tâm phần đang hiển thị |
+| **Di chuyển (Pan)** | Kéo chuột giữa hoặc chuột phải; điểm được nắm bám theo con trỏ |
+| **Phóng to / thu nhỏ** | Cuộn chuột, zoom vào điểm dưới con trỏ |
+| **Phóng tới cấu kiện** | Click đúp vào cấu kiện, hoặc chọn rồi bấm `F` (giữ nguyên hướng nhìn) |
+| **Menu nhanh** | Click chuột phải: vừa vùng chọn, cô lập, ẩn, hiện tất cả, hộp cắt quanh vùng chọn, lưu góc nhìn |
+| **Thêm / bớt chọn** · **Kéo khung chọn** | `Ctrl` + click · `Ctrl` + kéo trái |
+
+Lưới nền luôn nằm ngay dưới điểm thấp nhất của mô hình và tự co giãn theo kích thước công trình (bật / tắt: `G`).
+
+Bảng cấu trúc bên trái và bảng bên phải thu gọn được bằng nút mũi tên ở mép bảng. Khi thu gọn còn lại một dải biểu tượng, bấm biểu tượng nào thì mở đúng tab đó. Trang nhớ trạng thái này.
+
+**Sơ đồ Tiêu chuẩn (v0.6.0)**
+
+| Thao tác | Sơ đồ Tiêu chuẩn |
 |---|---|
 | **Xoay** | Kéo chuột trái. Luôn xoay quanh **tâm màn hình** (không đổi tâm theo con trỏ hay cấu kiện đang chọn) |
 | **Di chuyển (Pan)** | Kéo chuột giữa **hoặc** kéo chuột phải |
@@ -49,7 +64,7 @@ Từ v0.6.0, sơ đồ chuột mặc định là **Tiêu chuẩn**. Máy đã l�
 
 ### 2.1. Sơ đồ Revit & Cổ điển (Mốc 4, vẫn chọn được trong Cài đặt)
 
-JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classic)**, chọn trong cửa sổ **Cài đặt** (biểu tượng bánh răng trên TopBar). Mục "Xoay quanh đối tượng đang chọn" / "Xoay quanh điểm dưới con trỏ" bên dưới chỉ áp dụng cho 2 sơ đồ này.
+JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classic)**, chọn trong cửa sổ **Cài đặt** (biểu tượng bánh răng trên TopBar). Mục "Xoay quanh đối tượng đang chọn" / "Xoay quanh điểm dưới con trỏ" bên dưới áp dụng cho 2 sơ đồ này và sơ đồ Autodesk.
 
 | Thao tác | Sơ đồ Revit | Sơ đồ Cổ điển (Classic) | Phím tắt |
 |---|---|---|---|
@@ -85,10 +100,26 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - **Tương tác trực quan góc trên bên phải:** Khối ViewCube 3D định hướng góc nhìn thời gian thực theo mô hình.
 - **Bấm mặt lập phương:** Bấm mặt TOP, FRONT, BACK, LEFT, RIGHT, BOTTOM để xoay camera mượt mà về hình chiếu tương ứng.
 - **Bấm cạnh & góc:** Bấm vào các cạnh viền hoặc 8 góc của khối lập phương để chuyển sang các góc nhìn trục đo đẳng cự (Isometric).
+- **La bàn:** Vòng N / E / S / W quanh khối. Bấm chữ để nhìn từ hướng đó, kéo vòng để xoay ngang.
+- **Nút Home:** Về góc nhìn Home. Bấm chuột phải vào ViewCube để đặt góc hiện tại làm Home (nhớ theo từng bộ mô hình), đặt lại Home, hoặc đổi Phối cảnh / Trực giao.
+- **Mũi tên khi nhìn thẳng một mặt:** Đưa chuột vào ViewCube để chuyển sang mặt kế bên; ở mặt Top / Bottom có thêm nút xoay 90°.
+- **Nhìn thẳng một mặt là hình phẳng:** Bấm Top / Bottom / Front / Back / Left / Right (hoặc phím số tương ứng) thì hình chiếu phẳng, không có điểm tụ. Xoay khỏi mặt đó thì tự về phối cảnh. Nếu bạn tự chọn Trực giao thì app giữ nguyên lựa chọn.
+- **Theo trục nhà:** Các mặt Front / Right / Top… bám theo trục của công trình, kể cả khi file bị xoay theo Bắc thực. Vòng la bàn vẫn chỉ Bắc thực; bấm chữ N / E / S / W để nhìn theo hướng thật.
 - **Kéo xoay tự do:** Giữ chuột trái trên ViewCube và kéo để xoay camera trực tiếp mà không ảnh hưởng tới vùng chọn trong mô hình.
+
+### 2.2b. Chế độ Mặt bằng phẳng (phím `T`)
+- Nhìn thẳng từ trên xuống bằng phép chiếu song song: **không có phối cảnh**, không bị xoay. Kéo chuột trái / giữa / phải đều là di chuyển, cuộn để phóng to theo con trỏ.
+- Thanh phía trên: chọn tầng (hoặc mũi tên lên / xuống tầng kề), nhập **chiều cao cắt** so với sàn (mặc định 1,2 m). Tường, cột bị cắt được tô đậm; phần nhìn thấy kéo xuống 1,5 m dưới cốt tầng.
+- **Hướng Bắc:** File xuất từ Revit theo *Shared Coordinates* bị xoay theo Bắc thực, nên nhà nằm nghiêng. Mặt bằng mặc định đặt thẳng theo **Bắc dự án**; bấm nút hướng Bắc trên thanh để chuyển sang **Bắc thực**. Mũi tên trên nút luôn chỉ Bắc thực.
+- Chọn cấu kiện, đo kích thước, lưu góc nhìn và chụp ảnh vẫn dùng được.
+- Bấm `T` lần nữa hoặc nút **✕** để về đúng góc nhìn 3D và mặt cắt trước đó.
 
 ### 2.3. Hộp Cắt 3D & Mặt Cắt Phẳng Nâng Cấp (Mốc 4)
 - **6 Tay nắm 3D Kéo Trực Quan:** Khi mở Hộp cắt 3D (`B`), 6 tay nắm mũi tên xuất hiện tại tâm 6 mặt của hộp. Người dùng có thể nhấp và kéo trực tiếp trong không gian 3D để co/giãn vùng cắt mượt mà ở 60 FPS.
+- **Cắt nhanh:** Nút mũi tên cạnh hai nút mặt cắt trên thanh công cụ: mặt phẳng X / Y / Z, cắt theo mặt cấu kiện, hộp cắt toàn mô hình, hộp cắt quanh vùng chọn, bỏ mặt cắt.
+- **Cắt theo trục nhà:** Mặt cắt X / Y, hộp cắt và lưới nền chạy song song với tường. Số X / Y trong bảng mặt cắt đo theo trục nhà, nên khác tọa độ trong file nếu file bị xoay. Góc nhìn đã lưu trước đây vẫn giữ mặt cắt cũ.
+- **Hộp cắt nhỏ (phím `C`):** Bấm vào một điểm trên mô hình, app cắt một hộp nhỏ quanh điểm đó và phóng tới. Đổi cỡ 2 / 4 / 6 / 10 m ngay trên bảng, bấm **Đặt chỗ khác** để chuyển vị trí, hoặc kéo tay nắm để chỉnh từng mặt.
+- **Bảng mặt cắt gọn:** Danh sách tầng nằm trong một ô chọn; nút mũi tên trên tiêu đề thu bảng lại còn một dòng.
 - **Bảng Nhập Số Chính Xác:** Bảng điều khiển Section cho phép nhập số chính xác tọa độ Min/Max theo mét cho cả 3 trục X, Y, Z và điều chỉnh qua thanh trượt dải kép (RangePair).
 - **Cắt theo Tầng (Storey Crop):** Menu thả xuống danh sách tầng cho phép cắt nhanh mặt bằng ở độ cao 1.2m phía trên sàn tầng được chọn.
 - **🎯 Cắt Theo Mặt (Pick-face Cutting):** Bấm nút "Cắt theo mặt" trên panel (hoặc phím tắt) rồi nhấp vào bất kỳ bề mặt cấu kiện nào trong mô hình 3D, mặt phẳng cắt sẽ tự động xoay vuông góc và đặt đúng vị trí mặt phẳng đó.
@@ -154,12 +185,14 @@ Chuyển sang tab **"Rules"** ở thanh bên phải để truy cập bảng ki�
    - Phát hiện các phần tử chưa được đặt tên theo quy chuẩn đặt mã hiệu (giữ nguyên tên mặc định: `Generic`, `Default`, `Unnamed`, `Copy of`...).
 4. **R-PROP-01 — Thiếu thuộc tính BIM bắt buộc (Mức độ: WARNING 🟡):**
    - Kiểm tra các thông số hình học cốt lõi: Tường phải có bề dày (`Width`/`Thickness`), Sàn phải có chiều dày (`Thickness`), Cột và Dầm phải có kích thước tiết diện (`Width` & `Depth`).
+   - Chấp nhận cả tên tương đương (`b`, `h`, `bf`, `d`, `Default Thickness`...) và khối lượng Qto. Thuộc tính có tên nhưng để trống vẫn tính là thiếu.
+   - Nếu gần như mọi cấu kiện đều bị báo, file IFC thường được xuất không kèm thuộc tính kích thước. Khi xuất từ Revit, hãy bật *Export Revit property sets* hoặc *Export base quantities*.
 5. **R-DUP-01 — Phần tử trùng lặp hình học (Mức độ: ERROR 🔴):**
-   - Rà soát các phần tử bị dựng trùng lắp hình học trong cùng không gian.
+   - Rà soát các phần tử bị dựng trùng lắp hình học trong cùng không gian (cùng loại IFC, mọi đỉnh lệch không quá 1 mm). Không cần chạy bài kiểm tra va chạm trước.
 
 ### 5.2. Chạy Kiểm tra & Tương tác 3D
 - Bật/tắt các quy tắc muốn áp dụng bằng hộp kiểm (Checkbox).
-- Nhấn **"Chạy kiểm tra"**: Hệ thống phân tích toàn bộ cấu kiện trong vài chục mili-giây.
+- Nhấn **"Chạy kiểm tra"**: Hệ thống phân tích toàn bộ cấu kiện trong vài giây (mô hình khoảng 7.300 cấu kiện mất khoảng 10 giây).
 - **Thống kê:** Xem ngay tổng số vi phạm, số lượng Lỗi nghiêm trọng và Cảnh báo.
 - **Tương tác trực quan:** Nhấp vào bất kỳ dòng vi phạm nào trong danh sách:
   - Mô hình 3D tự động zoom đến phần tử đó.
@@ -232,10 +265,12 @@ Nhấn phím tắt **`M`** hoặc nhấp vào biểu tượng chiếc thước k
   - Trạng thái mặt cắt Section (Section Box / Plane).
   - Danh sách cấu kiện ẩn/hiện hoặc cô lập (`isolate`).
   - Chế độ trong suốt X-ray.
-  - **Ảnh thu nhỏ (Thumbnail 160×100):** Tự động render ảnh chụp viewport thực tế gắn kèm góc nhìn.
+  - **Ảnh chụp khung nhìn** gắn kèm góc nhìn, dùng cho cả báo cáo.
+- **Lưu nhanh:** Phím `V`, nút trên thanh công cụ, hoặc menu chuột phải.
+- **Ghi chú & báo cáo:** Mỗi góc nhìn có ô ghi chú. Nút **Xuất báo cáo HTML** tạo một file gồm ảnh, mặt cắt, trạng thái ẩn / hiện và ghi chú của mọi góc nhìn; mở file rồi bấm **In / Lưu PDF** nếu cần PDF.
 - **Khôi phục góc nhìn:** Nhấp vào bất kỳ thẻ góc nhìn nào để camera mượt mà bay về vị trí đã lưu và phục hồi đầy đủ trạng thái mô hình.
 - **Quản lý dữ liệu:**
-  - Tự động lưu trữ cục bộ theo từng mô hình vào `localStorage` (tối đa 50 góc nhìn/mô hình).
+  - Tự động lưu trữ cục bộ theo từng mô hình (hoặc từng bộ mô hình ghép) vào `localStorage` (tối đa 50 góc nhìn/mô hình).
   - Hỗ trợ đổi tên, xóa góc nhìn.
   - **Xuất / Nhập JSON:** Dễ dàng xuất toàn bộ danh sách góc nhìn ra file `.json` để gửi và chia sẻ đồng bộ với đồng nghiệp.
 

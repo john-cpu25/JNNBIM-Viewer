@@ -6,6 +6,7 @@ import {
   Check,
   Download,
   Eye,
+  FileText,
   Layers,
   Pencil,
   Scissors,
@@ -21,11 +22,14 @@ import {
   MAX_SAVED_VIEWS,
   type SavedView,
 } from '../lib/savedViews';
+import { captureSavedView } from '../lib/captureSavedView';
+import { exportSavedViewsReport } from '../lib/savedViewsReport';
+import { downloadFile } from '../clash/clashExport';
 import { IconButton } from './ui';
 
 export function SavedViewsPanel() {
   const { state, dispatch, viewer } = useApp();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
@@ -35,47 +39,7 @@ export function SavedViewsPanel() {
     if (saving) return;
     setSaving(true);
     try {
-      const camRes = viewer?.getCamera();
-      const camera = camRes && camRes.ok
-        ? camRes.value
-        : {
-            position: [20, 20, 20] as [number, number, number],
-            target: [0, 0, 0] as [number, number, number],
-            projection: state.projection,
-          };
-
-      let thumbnail = '';
-      try {
-        if (viewer?.captureScreenshot) {
-          const thumb = await viewer.captureScreenshot({
-            maxWidth: 160,
-            maxHeight: 100,
-            mimeType: 'image/jpeg',
-            quality: 0.7,
-          });
-          if (thumb) thumbnail = thumb;
-        }
-      } catch (e) {
-        console.warn('Could not generate thumbnail for view:', e);
-      }
-
-      const nextNum = state.savedViews.length + 1;
-      const defaultName = `${t('savedViews.defaultName')} ${nextNum}`;
-
-      const newView: SavedView = {
-        id: `view-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: defaultName,
-        camera,
-        section: state.section ? JSON.parse(JSON.stringify(state.section)) : null,
-        visibility: {
-          hidden: Array.from(state.visibility.hidden),
-          isolated: Array.from(state.visibility.isolated),
-        },
-        xray: state.xray,
-        thumbnail,
-        createdAt: Date.now(),
-      };
-
+      const newView = await captureSavedView(state, viewer);
       dispatch({ type: 'addSavedView', view: newView });
       dispatch({ type: 'notify', tone: 'info', text: t('savedViews.saved', { name: newView.name }) });
     } finally {
@@ -126,6 +90,16 @@ export function SavedViewsPanel() {
     downloadSavedViewsJson(state.savedViews, filename);
   };
 
+  const handleReport = () => {
+    const modelName = state.models.map((m) => m.name).join(' + ') || 'model';
+    const day = new Date().toISOString().slice(0, 10);
+    downloadFile(
+      exportSavedViewsReport(state.savedViews, modelName, locale),
+      `JNN_views_${modelName.replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 80)}_${day}.html`,
+      'text/html;charset=utf-8',
+    );
+  };
+
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -168,6 +142,14 @@ export function SavedViewsPanel() {
         </button>
 
         <div className="flex items-center gap-1">
+          <IconButton
+            icon={FileText}
+            label={t('savedViews.report')}
+            size="sm"
+            disabled={state.savedViews.length === 0}
+            onClick={handleReport}
+            data-testid="export-views-report-btn"
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -313,6 +295,19 @@ export function SavedViewsPanel() {
                     </div>
                   )}
                 </div>
+                <textarea
+                  key={v.note ?? ''}
+                  data-testid="view-note-input"
+                  defaultValue={v.note ?? ''}
+                  placeholder={t('savedViews.note')}
+                  rows={v.note ? 2 : 1}
+                  onClick={(e) => e.stopPropagation()}
+                  onBlur={(e) => {
+                    const note = e.target.value.trim();
+                    if (note !== (v.note ?? '')) dispatch({ type: 'noteSavedView', id: v.id, note });
+                  }}
+                  className="mx-2 mb-2 resize-y rounded border border-line bg-surface px-1.5 py-1 text-[11px] text-ink placeholder:text-faint focus:border-accent focus:outline-none"
+                />
               </div>
             );
           })

@@ -2,15 +2,7 @@ import type { Dispatch } from 'react';
 import type { Action } from '../state/store';
 import type { ViewerAdapter } from '../viewer/ViewerAdapter';
 import { JNN_SCHEMA_VERSION, type JnnModel } from '../domain/model';
-import { translate, type Locale } from '../i18n';
-
-function getCurrentLocale(): Locale {
-  try {
-    const saved = localStorage.getItem('jnn-locale');
-    if (saved === 'vi' || saved === 'en') return saved;
-  } catch {}
-  return 'vi';
-}
+import { currentLocale, translate } from '../i18n';
 
 export interface LoadIfcOptions {
   onProgress?: (percent: number, status?: string) => void;
@@ -23,7 +15,7 @@ export async function loadIfcFile(
   dispatch: Dispatch<Action>,
   options?: LoadIfcOptions,
 ): Promise<boolean> {
-  const loc = getCurrentLocale();
+  const loc = currentLocale();
 
   if (!viewer) {
     dispatch({ type: 'notify', tone: 'error', text: translate('loader.notReady', undefined, loc) });

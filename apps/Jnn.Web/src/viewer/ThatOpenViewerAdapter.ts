@@ -18,14 +18,21 @@ import * as FRAGS from '@thatopen/fragments';
 import type { FragmentsModel } from '@thatopen/fragments';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { IDENTITY_TRANSFORM, type JnnElement, type JnnModel, type PropertySet } from '../domain/model';
-import { center as boundsCenter, size as boundsSize } from '../domain/bounds';
+import { center as boundsCenter, size as boundsSize, union as unionBounds } from '../domain/bounds';
+import { tightTurnedBounds, turnedBox } from './turnedBounds';
 import { isVisible, type VisibilityState } from '../domain/visibility';
 import {
   mapIfcToJnnModel,
   parseItemPropertiesAndQuantities,
   parseSpatialStructure,
+  withModelId,
+  withStoreyHeights,
   type SpatialNode,
 } from '../ifc/mapToJnn';
+import { dropRedundantOpenings } from '../ifc/referenceView';
+import { readProjectRotation } from '../ifc/projectRotation';
+import { extractElementGeometry } from '../clash/geometry';
+import type { SerializedElementPayload } from '../clash/clash.worker';
 import { computeSha256, getCachedIfcModel, getIfcCacheStats, saveCachedIfcModel } from '../lib/ifcCache';
 import {
   Emitter,
@@ -54,6 +61,8 @@ import {
   boxSelectMode,
   choosePivot,
   DRAG_THRESHOLD_PX,
+  frameBox,
+  orbitPivotFor,
   intentOnDown,
   normalizeRect,
   orbitMapping,
@@ -70,6 +79,7 @@ import {
   type GestureIntent,
   type HoverCache,
 } from './navigation';
+import { createGroundGrid, groundGridSpec } from './groundGrid';
 import { SectionGizmo, type HandleId } from './sectionGizmo';
 import { axisDragParam, clampBox, snapValue } from './sectionMath';
 import { convertMeasureValue } from '../lib/measure';
@@ -131,6 +141,41 @@ const PRESET_DIRS: Record<ViewPreset, Vec3> = {
 
 const toThree = (p: Vec3): THREE.Vector3 => new THREE.Vector3(p[0], p[2], -p[1]);
 const toModel = (v: THREE.Vector3): Vec3 => [v.x, -v.z, v.y];
+const UP = new THREE.Vector3(0, 1, 0);
+/** Scene vector of a model vector given along axes turned by `degrees` about the vertical. */
+const turnedToThree = (p: Vec3, degrees = 0): THREE.Vector3 =>
+  toThree(p).applyAxisAngle(UP, THREE.MathUtils.degToRad(degrees));
+const boundsToBox = (b: Bounds): THREE.Box3 => new THREE.Box3().setFromPoints([toThree(b.min), toThree(b.max)]);
+const boxToModelBounds = (b: THREE.Box3): Bounds => ({
+  min: [b.min.x, -b.max.z, b.min.y],
+  max: [b.max.x, -b.min.z, b.max.y],
+});
+/** toModel() on a list of vertices: (x, y, z) -> (x, -z, y). */
+const sceneToModelInPlace = (p: Float32Array): void => {
+  for (let i = 0; i < p.length; i += 3) {
+    const y = p[i + 1]!;
+    p[i + 1] = -p[i + 2]!;
+    p[i + 2] = y;
+  }
+};
+
+const FACE_PRESETS: ReadonlySet<ViewPreset> = new Set(['top', 'bottom', 'front', 'back', 'left', 'right']);
+
+/** Framed while no model is open. */
+const DEFAULT_BOX = new THREE.Box3(new THREE.Vector3(-8, 0, -8), new THREE.Vector3(8, 8, 8));
+
+const PROPERTY_QUERY = {
+  attributesDefault: true,
+  relations: {
+    IsDefinedBy: {
+      attributes: true,
+      relations: {
+        HasProperties: { attributes: true, relations: false },
+        Quantities: { attributes: true, relations: false },
+      },
+    },
+  },
+};
 
 export class ThatOpenViewerAdapter implements ViewerAdapter {
   readonly id = 'thatopen';
@@ -150,6 +195,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     'measure',
     'walk',
     'autoRotate',
+    'plan',
   ]);
 
   private readonly events = new Emitter<ViewerEvents>();
@@ -158,7 +204,10 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private fragments: OBC.FragmentsManager | null = null;
   private ifcLoader: OBC.IfcLoader | null = null;
   private activeModel: FragmentsModel | null = null;
-  private modelsMap = new Map<string, { model: FragmentsModel; jnnModel: JnnModel }>();
+  private modelsMap = new Map<
+    string,
+    { model: FragmentsModel; jnnModel: JnnModel; turned?: { rotation: number; bounds: Bounds } }
+  >();
   private modelBounds: Bounds | null = null;
   private parsedModel: JnnModel | null = null;
   private propertiesCache = new Map<string, { element: JnnElement; propertySets: PropertySet[] }>();
@@ -204,6 +253,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private clipPlanes: THREE.Plane[] = [];
   private gridHelper: THREE.GridHelper | null = null;
   private gridVisible = true;
+  private isolatedBounds: THREE.Box3 | null = null;
+  private isolatedBoundsReq = 0;
+  private lastWheelAt = 0;
+  private planMode = false;
+  private planRotation = 0;
+  /** Orthographic only because the camera looks straight at a side; turning away gives perspective back. */
+  private faceView = false;
+  private projectionSwitch: { target: string; done: Promise<void> } | null = null;
   private nav: NavigationSettings = structuredClone(DEFAULT_NAV);
   private anchorRequestId = 0;
   private userControlling = false;
@@ -255,7 +312,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     startSpec: SectionSpec;
   } | null = null;
   private clipStyler: OBCF.ClipStyler | null = null;
-  private activeClipEdges: any | null = null;
+  private sectionCaps: OBCF.ClipEdges[] = [];
+  private sectionCapsTimer: ReturnType<typeof setTimeout> | null = null;
   private lastCachePromise: Promise<void> | null = null;
 
   async waitForCache(): Promise<void> {
@@ -299,30 +357,176 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
    * Đưa tâm xoay về đúng tâm màn hình mà không làm khung nhìn nhảy:
    * bỏ focal offset (do preset Revit/Cổ điển để lại) và đặt target trên trục nhìn.
    */
-  private recenterOrbitOnView() {
+  private recenterOrbitOnView(depth?: number) {
     if (!this.world) return;
     const c = this.world.camera.controls;
-    const off = new THREE.Vector3();
-    c.getFocalOffset(off);
-    if (off.lengthSq() < 1e-12) return;
+    if (depth === undefined && !this.hasFocalOffset()) return;
     const cam = this.world.camera.three;
     const pos = cam.position.clone();
     const dir = new THREE.Vector3();
     cam.getWorldDirection(dir);
-    const target = pos.clone().addScaledVector(dir, c.distance);
+    const target = pos.clone().addScaledVector(dir, Math.max(depth ?? c.distance, c.minDistance));
     c.setFocalOffset(0, 0, 0, false);
     c.setLookAt(pos.x, pos.y, pos.z, target.x, target.y, target.z, false);
+    // Let the controls record the new distance now; otherwise the next wheel step counts it as zoom.
+    c.update(0);
   }
+
+  private hasFocalOffset(): boolean {
+    const offset = this.world?.camera.controls.getFocalOffset?.(new THREE.Vector3());
+    return !!offset && offset.lengthSq() >= 1e-12;
+  }
+
+  private isOnScreen(point: THREE.Vector3): boolean {
+    if (!this.world) return false;
+    const v = point.clone().project(this.world.camera.three);
+    return v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
+  }
+
+  /** Angle of the building to the axes of its file, taken from the first model. */
+  private buildingRotation(): number {
+    return this.modelsMap.values().next().value?.jnnModel.projectRotation ?? 0;
+  }
+
+  /** Bounds of the visible models along axes turned by `rotation` degrees. */
+  private visibleModelBounds(rotation: number): Bounds | null {
+    const parts: Bounds[] = [];
+    for (const { model, turned } of this.modelsMap.values()) {
+      if (!model.object.visible || !model.box || model.box.isEmpty()) continue;
+      model.object.updateMatrixWorld?.(true);
+      parts.push(rotation && turned?.rotation === rotation ? turned.bounds : turnedBox(boxToModelBounds(model.box), rotation));
+    }
+    return parts.length > 0 ? parts.reduce(unionBounds) : null;
+  }
+
+  /** Bounds of the models as a section with this rotation measures them. */
+  private boundsIn(rotation = 0): Bounds | null {
+    if (!rotation) return this.modelBounds;
+    return this.visibleModelBounds(rotation) ?? (this.modelBounds && turnedBox(this.modelBounds, rotation));
+  }
+
+  /** Measures models along the building's axes; the box That Open keeps follows the file's axes. */
+  private async measureTurnedBounds(): Promise<void> {
+    const rotation = this.buildingRotation();
+    if (!rotation) return;
+    for (const entry of [...this.modelsMap.values()]) {
+      if (entry.turned?.rotation === rotation) continue;
+      try {
+        const bounds = await this.tightBounds(entry.model, await entry.model.getItemsIdsWithGeometry(), rotation);
+        if (bounds) entry.turned = { rotation, bounds };
+      } catch (err) {
+        console.warn('Measuring the model along the building axes failed:', err);
+      }
+    }
+  }
+
+  private async tightBounds(model: FragmentsModel, localIds: number[], rotation: number): Promise<Bounds | null> {
+    const boxes = await model.getBoxes(localIds);
+    return tightTurnedBounds(
+      localIds.map((_, i) => (boxes[i] && !boxes[i].isEmpty() ? boxToModelBounds(boxes[i]) : null)),
+      rotation,
+      async (indices) => {
+        const indexOf = new Map(indices.map((i) => [localIds[i]!, i]));
+        const out = new Map<number, ArrayLike<number>>();
+        for (const { localId, positions } of await extractElementGeometry(model, [...indexOf.keys()])) {
+          sceneToModelInPlace(positions);
+          out.set(indexOf.get(localId)!, positions);
+        }
+        return out;
+      },
+    );
+  }
+
+  /**
+   * What the user can see: isolated elements or whole models, cut by the section box.
+   * The box lies along axes turned by `rotation` degrees, which keeps it close to the building.
+   */
+  private visibleFrame(): { box: THREE.Box3; rotation: number } | null {
+    const section = this.currentSection?.kind === 'box' ? this.currentSection : null;
+    const rotation = section ? (section.rotation ?? 0) : this.isolatedBounds ? 0 : this.buildingRotation();
+    const bounds = this.isolatedBounds
+      ? turnedBox(boxToModelBounds(this.isolatedBounds), rotation)
+      : this.visibleModelBounds(rotation);
+    if (!bounds) return null;
+    const box = boundsToBox(bounds);
+    const cut = section && box.clone().intersect(boundsToBox(section));
+    return { box: cut && !cut.isEmpty() ? cut : box, rotation };
+  }
+
+  private visibleCenter(): THREE.Vector3 | null {
+    const frame = this.visibleFrame();
+    return frame && frame.box.getCenter(new THREE.Vector3()).applyAxisAngle(UP, THREE.MathUtils.degToRad(frame.rotation));
+  }
+
+  private async refreshIsolatedBounds(): Promise<void> {
+    const req = ++this.isolatedBoundsReq;
+    this.isolatedBounds = null;
+    if (this.visibility.isolated.size === 0) return;
+    const box = await this.mergedBoxOf([...this.visibility.isolated]);
+    if (req === this.isolatedBoundsReq && !this.disposed) this.isolatedBounds = box;
+  }
+
+  /** Last point of the model hovered by the mouse, if it is still under the cursor. */
+  private hoverPointAt(clientX: number, clientY: number): THREE.Vector3 | null {
+    const dom = this.world?.renderer?.three?.domElement;
+    if (!this.lastHover || !this.world || !dom) return null;
+    const rect = dom.getBoundingClientRect();
+    const v = this.lastHover.point.clone().project(this.world.camera.three);
+    if (v.z >= 1) return null;
+    const x = rect.left + ((v.x + 1) / 2) * rect.width;
+    const y = rect.top + ((1 - v.y) / 2) * rect.height;
+    return Math.hypot(x - clientX, y - clientY) <= 6 ? this.lastHover.point : null;
+  }
+
+  /**
+   * Preset 'autodesk': before a pan or a zoom, put the camera target back on the view
+   * axis and at the depth of what is under the cursor. The view does not move, but the
+   * pan then follows the cursor and the zoom closes in on that surface.
+   */
+  private alignTargetToCursor(clientX: number, clientY: number) {
+    if (!this.world || this.nav.preset !== 'autodesk') return;
+    if (this.currentProjection === 'orthographic') {
+      this.recenterOrbitOnView();
+      return;
+    }
+    const cam = this.world.camera.three;
+    const dir = cam.getWorldDirection(new THREE.Vector3());
+    const point =
+      this.hoverPointAt(clientX, clientY)?.clone() ?? this.visibleCenter() ?? null;
+    const depth = point ? point.sub(cam.position).dot(dir) : 0;
+    this.recenterOrbitOnView(depth > 0 ? depth : undefined);
+  }
+
+  private onNavWheel = (ev: WheelEvent) => {
+    const now = performance.now();
+    const newGesture = now - this.lastWheelAt > 300;
+    this.lastWheelAt = now;
+    if (newGesture) this.alignTargetToCursor(ev.clientX, ev.clientY);
+  };
+
+  private onNavContextMenu = (ev: MouseEvent) => {
+    ev.preventDefault();
+  };
+
+  private onNavDoubleClick = async (ev: MouseEvent) => {
+    if (ev.button !== 0 || this.currentMeasureTool || this.walkMode || !this.world) return;
+    if (this.sectionGizmo?.visible && this.sectionGizmo.hitTest(this.toNdc(ev.clientX, ev.clientY), this.world.camera.three)) {
+      return;
+    }
+    const hit = await this.pickAt(ev.clientX, ev.clientY);
+    if (hit && !this.disposed) this.fitToView([hit.elementId]);
+  };
 
   private applyMouseMapping(orbiting: boolean) {
     if (!this.world) return;
     const c = this.world.camera.controls;
     const base = baseMapping(this.nav.preset, this.currentProjection === 'orthographic');
     const m = orbiting ? orbitMapping(base) : base;
-    c.mouseButtons.left = m.left;
+    c.mouseButtons.left = this.planMode ? CameraControls.ACTION.TRUCK : m.left;
     c.mouseButtons.middle = m.middle;
     c.mouseButtons.right = m.right;
     c.mouseButtons.wheel = m.wheel;
+    if (c.touches) c.touches.one = this.planMode ? CameraControls.ACTION.TOUCH_TRUCK : CameraControls.ACTION.TOUCH_ROTATE;
   }
 
   private configureControls() {
@@ -346,7 +550,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   private onNavPointerDown = (ev: PointerEvent) => {
     if (ev.pointerType === 'touch') {
-      this.anchorPivotAt(ev.clientX, ev.clientY);
+      if (!this.planMode) this.anchorPivotAt(ev.clientX, ev.clientY);
       return;
     }
 
@@ -392,7 +596,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           const axisIdx = axisName === 'x' ? 0 : axisName === 'y' ? 1 : 2;
           const v0 = this.currentSection[sideName][axisIdx];
           const unitModel: Vec3 = axisName === 'x' ? [1, 0, 0] : axisName === 'y' ? [0, 1, 0] : [0, 0, 1];
-          const d = toThree(unitModel).normalize();
+          const d = turnedToThree(unitModel, this.currentSection.rotation).normalize();
           const min = this.currentSection.min;
           const max = this.currentSection.max;
           const midX = (min[0] + max[0]) / 2;
@@ -403,7 +607,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
             axisName === 'y' ? this.currentSection[sideName][1] : midY,
             axisName === 'z' ? this.currentSection[sideName][2] : midZ,
           ];
-          const p0 = toThree(posModel);
+          const p0 = turnedToThree(posModel, this.currentSection.rotation);
           const t0 = axisDragParam(raycaster.ray.origin, raycaster.ray.direction, p0, d);
 
           this.gizmoDrag = {
@@ -422,14 +626,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           const axisIdx = axisName === 'x' ? 0 : axisName === 'y' ? 1 : 2;
           const v0 = this.currentSection.offset;
           const unitModel: Vec3 = axisName === 'x' ? [1, 0, 0] : axisName === 'y' ? [0, 1, 0] : [0, 0, 1];
-          const d = toThree(unitModel).normalize();
-          const bounds = this.modelBounds ?? { min: [-25, -25, -10], max: [25, 25, 25] };
+          const d = turnedToThree(unitModel, this.currentSection.rotation).normalize();
+          const bounds = this.boundsIn(this.currentSection.rotation) ?? { min: [-25, -25, -10], max: [25, 25, 25] };
           const midX = (bounds.min[0] + bounds.max[0]) / 2;
           const midY = (bounds.min[1] + bounds.max[1]) / 2;
           const midZ = (bounds.min[2] + bounds.max[2]) / 2;
           const posModel: Vec3 =
             axisName === 'x' ? [v0, midY, midZ] : axisName === 'y' ? [midX, v0, midZ] : [midX, midY, v0];
-          const p0 = toThree(posModel);
+          const p0 = turnedToThree(posModel, this.currentSection.rotation);
           const t0 = axisDragParam(raycaster.ray.origin, raycaster.ray.direction, p0, d);
 
           this.gizmoDrag = {
@@ -466,8 +670,11 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       return;
     }
 
-    const intent =
-      this.nav.preset === 'classic' && (ev.altKey || ev.ctrlKey) && ev.button === 0
+    const intent = this.planMode
+      ? ev.button === 0 && (ev.ctrlKey || ev.metaKey)
+        ? 'none'
+        : 'pan'
+      : this.nav.preset === 'classic' && (ev.altKey || ev.ctrlKey) && ev.button === 0
         ? 'none'
         : intentOnDown(this.nav.preset, ev.button, ev.shiftKey, ev.ctrlKey || ev.metaKey);
     this.gesture = {
@@ -480,11 +687,16 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       pointerId: ev.pointerId,
     };
     this.applyMouseMapping(false);
-    if (this.nav.preset === 'standard' && ev.button === 0 && intent !== 'orbit' && this.world) {
+    if ((this.planMode ? intent === 'none' : this.nav.preset === 'standard' && ev.button === 0 && intent !== 'orbit') && this.world) {
       // Ctrl + kéo trái = kéo khung chọn: camera không được xoay theo.
       this.world.camera.controls.mouseButtons.left = CameraControls.ACTION.NONE;
     }
-    if (intent === 'orbit-pending') {
+    if (this.nav.preset === 'autodesk') {
+      if (intent === 'pan') this.alignTargetToCursor(ev.clientX, ev.clientY);
+      else if (intent === 'orbit-pending' && !this.hoverPointAt(ev.clientX, ev.clientY)) {
+        void this.pickAt(ev.clientX, ev.clientY).then((hit) => this.rememberHover(hit, ev.clientX, ev.clientY));
+      }
+    } else if (intent === 'orbit-pending') {
       this.anchorPivotAt(ev.clientX, ev.clientY);
     }
   };
@@ -514,7 +726,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         if (this.gizmoDrag.startSpec.kind === 'box') {
           const min = [...this.gizmoDrag.startSpec.min] as Vec3;
           const max = [...this.gizmoDrag.startSpec.max] as Vec3;
-          const limits = this.modelBounds ?? {
+          const limits = this.boundsIn(this.gizmoDrag.startSpec.rotation) ?? {
             min: [-50, -50, -20],
             max: [50, 50, 50],
           };
@@ -533,7 +745,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
             max[this.gizmoDrag.axisIdx] = clampedVal;
           }
           const nextSpec: SectionSpec = {
-            kind: 'box',
+            ...this.gizmoDrag.startSpec,
             min,
             max,
           };
@@ -566,6 +778,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     const moved = Math.hypot(ev.clientX - g.x, ev.clientY - g.y);
     if (g.intent === 'orbit-pending' && moved > DRAG_THRESHOLD_PX) {
       g.intent = 'orbit';
+      if (this.nav.preset === 'autodesk') this.anchorPivotAt(g.x, g.y);
       this.applyMouseMapping(true);
     }
     if (this.currentMeasureTool || this.walkMode) return;
@@ -614,6 +827,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     const g = this.gesture;
     this.gesture = null;
     this.applyMouseMapping(false);
+
+    if (g.button === 2 && !this.currentMeasureTool && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) <= 5) {
+      const { clientX: x, clientY: y } = ev;
+      void this.pickAt(x, y).then((hit) => {
+        if (!this.disposed) this.events.emit('contextMenu', { x, y, elementId: hit?.elementId ?? null });
+      });
+      return;
+    }
 
     if (g.intent === 'box-select') {
       const moved = Math.hypot(ev.clientX - g.x, ev.clientY - g.y);
@@ -696,7 +917,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
     if (ev.key !== 'Shift') return;
     if (!usesPivotAnchoring(this.nav.preset)) return;
-    if (!shouldReanchorOnShift(ev.repeat, this.gesture)) return;
+    if (this.planMode || !shouldReanchorOnShift(ev.repeat, this.gesture)) return;
     const g = this.gesture!;
     g.intent = 'orbit';
     this.applyMouseMapping(true);
@@ -707,7 +928,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   private onWindowKeyUp = (ev: KeyboardEvent) => {
     if (ev.key !== 'Shift') return;
-    if (!usesPivotAnchoring(this.nav.preset)) return;
+    if (this.planMode || !usesPivotAnchoring(this.nav.preset)) return;
     const g = this.gesture;
     if (!g || (g.button !== 0 && g.button !== 1)) return;
     if (this.nav.preset === 'revit') {
@@ -780,6 +1001,11 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (this.autoRotateActive === active) return;
     this.autoRotateActive = active;
     if (active) {
+      if (this.nav.preset === 'autodesk' && this.world) {
+        // Turn around what is visible, not around the last orbit pivot.
+        const center = this.visibleCenter();
+        if (center && this.isOnScreen(center)) OBC.setOrbitPoint(this.world.camera.controls, center);
+      }
       this.autoRotateLastLod = performance.now();
     } else if (!this.userControlling && this.fragments && !this.disposed) {
       // Dừng / tạm dừng: cập nhật LOD đầy đủ một lần.
@@ -883,6 +1109,18 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     const controls = this.world.camera.controls;
     const id = ++this.anchorRequestId;
 
+    if (this.nav.preset === 'autodesk') {
+      const { source } = this.applyOrbitPivot(this.nav.orbitAroundCursor ? this.hoverPointAt(clientX, clientY) : null);
+      this.pendingRaycast = null;
+      if (this.nav.orbitAroundCursor && (source === 'model' || source === 'view')) {
+        // The hover ray may still be on its way (large models): move the pivot when it lands.
+        const ndc = this.toNdc(clientX, clientY);
+        if (this.raycastInFlight) this.pendingRaycast = { ndc, id };
+        else this.executeRaycast(ndc, id);
+      }
+      return;
+    }
+
     // (1) Selection center priority: if selection exists and orbitAroundSelection is enabled
     if (this.nav.orbitAroundSelection && this.selectionCenter) {
       this.pendingRaycast = null;
@@ -925,6 +1163,24 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         this.executeRaycast(ndc, id);
       }
     }
+  }
+
+  /** Chooses the pivot of the 'autodesk' preset, sets it and shows its marker. The view does not jump. */
+  private applyOrbitPivot(cursor: THREE.Vector3 | null) {
+    const { controls, three: cam } = this.world!.camera;
+    const viewTarget = cam.position
+      .clone()
+      .addScaledVector(cam.getWorldDirection(new THREE.Vector3()), controls.distance);
+    const pivot = orbitPivotFor({
+      selection: this.nav.orbitAroundSelection ? this.selectionCenter : null,
+      cursor,
+      modelCenter: this.visibleCenter() ?? null,
+      viewTarget,
+      onScreen: (p) => this.isOnScreen(p),
+    });
+    OBC.setOrbitPoint(controls, pivot.point);
+    this.showPivot(pivot.point);
+    return pivot;
   }
 
   private executeRaycast(ndc: THREE.Vector2, id: number) {
@@ -987,12 +1243,10 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     world.camera.controls.setLookAt(15, 15, 15, 0, 0, 0);
     this.configureControls();
 
-    // Subtle ground grid
-    const gridHelper = new THREE.GridHelper(50, 50, 0xf97316, 0x2d333b);
-    gridHelper.position.y = -0.01;
-    gridHelper.visible = this.gridVisible;
-    this.gridHelper = gridHelper;
-    world.scene.three.add(gridHelper);
+    // Orthographic → perspective keeps the current zoom
+    world.camera.projection.matchOrthoDistanceEnabled = true;
+
+    this.rebuildGrid();
 
     // Pivot dot indicator
     const pivotGeom = new THREE.SphereGeometry(1, 16, 12);
@@ -1011,6 +1265,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     // Single consolidated per-frame controls listener: pivot, section gizmo, throttled cameraChange
     world.camera.controls.addEventListener('update', () => {
       if (this.disposed) return;
+      if (this.faceView && !this.planMode && !this.looksAtFace()) this.leaveFaceView();
       if (this.pivotMesh?.visible) {
         this.updatePivotScale();
       }
@@ -1101,6 +1356,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     window.addEventListener('keydown', this.onWindowKeyDown);
     window.addEventListener('keyup', this.onWindowKeyUp);
     container.addEventListener('auxclick', this.onAuxClick);
+    container.addEventListener('wheel', this.onNavWheel, { capture: true, passive: true });
+    container.addEventListener('contextmenu', this.onNavContextMenu);
+    canvas.addEventListener('dblclick', this.onNavDoubleClick);
   }
 
   private async initEngine(): Promise<void> {
@@ -1199,16 +1457,39 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return combined.isEmpty() ? null : combined;
   }
 
+  /** Ground grid at the base (lowest point) of the visible models. */
+  private rebuildGrid() {
+    this.disposeGrid();
+    if (!this.world?.scene?.three) return;
+    // Along the building, so the lines run with its walls.
+    const rotation = this.buildingRotation();
+    const bounds = this.visibleModelBounds(rotation) ?? { min: [-15, -15, 0], max: [15, 15, 0] };
+    this.gridHelper = createGroundGrid(groundGridSpec(boundsToBox(bounds)), this.currentTheme, THREE.MathUtils.degToRad(rotation));
+    this.gridHelper.visible = this.gridVisible;
+    this.world.scene.three.add(this.gridHelper);
+  }
+
+  private disposeGrid() {
+    if (!this.gridHelper) return;
+    this.gridHelper.removeFromParent();
+    this.gridHelper.geometry.dispose();
+    (this.gridHelper.material as THREE.Material).dispose();
+    this.gridHelper = null;
+  }
+
   private updateCombinedBoundsAndFit(fitCamera = false): Bounds | null {
+    this.rebuildGrid();
     const combined = this.getCombinedThreeBounds();
     if (combined && !combined.isEmpty()) {
       this.modelBounds = {
         min: [combined.min.x, -combined.max.z, combined.min.y],
         max: [combined.max.x, -combined.min.z, combined.max.y],
       };
-      if (fitCamera && this.world) {
-        this.resetPivotOffset();
-        this.world.camera.controls.fitToBox(combined, true);
+      if (fitCamera) {
+        const rotation = this.buildingRotation();
+        const whole = this.visibleModelBounds(rotation);
+        const box = whole ? boundsToBox(whole) : combined;
+        this.leaveFaceView(() => this.frameThreeBox(box, turnedToThree(PRESET_DIRS.iso, rotation), false, rotation));
       }
       return this.modelBounds;
     }
@@ -1248,14 +1529,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.pivotMaterial.dispose();
       this.pivotMesh = null;
     }
-    if (this.gridHelper) {
-      if (this.world?.scene?.three) {
-        this.world.scene.three.remove(this.gridHelper);
-      }
-      this.gridHelper.geometry?.dispose();
-      (this.gridHelper.material as THREE.Material | undefined)?.dispose?.();
-      this.gridHelper = null;
-    }
+    this.disposeGrid();
     if (this.sectionGizmo) {
       if (this.world?.scene?.three) {
         this.world.scene.three.remove(this.sectionGizmo.group);
@@ -1274,17 +1548,11 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       });
       this.sectionHelper = null;
     }
-    if (this.activeClipEdges) {
-      try {
-        this.activeClipEdges.dispose();
-      } catch (err) {
-        console.warn('ClipEdges dispose failed:', err);
-      }
-      this.activeClipEdges = null;
-    }
+    this.clearSectionCaps();
     this.clipPlanes = [];
     if (this.boundCanvas) {
       this.boundCanvas.removeEventListener('pointerdown', this.onPointerDown);
+      this.boundCanvas.removeEventListener('dblclick', this.onNavDoubleClick);
       this.boundCanvas.removeEventListener('pointerup', this.onPointerUp);
       this.boundCanvas.removeEventListener('pointermove', this.onPointerMove);
       this.boundCanvas.removeEventListener('pointerleave', this.onPointerLeave);
@@ -1294,6 +1562,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.boundContainer.removeEventListener('pointerdown', this.onNavPointerDown, { capture: true });
       this.boundContainer.removeEventListener('pointermove', this.onNavPointerMove, { capture: true });
       this.boundContainer.removeEventListener('auxclick', this.onAuxClick);
+      this.boundContainer.removeEventListener('wheel', this.onNavWheel, { capture: true });
+      this.boundContainer.removeEventListener('contextmenu', this.onNavContextMenu);
+
       this.boundContainer = null;
     }
     if (typeof window !== 'undefined') {
@@ -1375,6 +1646,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
       const buffer = file instanceof Uint8Array ? file : new Uint8Array(file);
       const sha256 = await computeSha256(buffer).catch(() => '');
+      const projectRotation = readProjectRotation(buffer);
 
       // 1. Check IndexedDB cache if not bypassed
       if (sha256 && !options?.bypassCache) {
@@ -1425,9 +1697,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           this.world.scene.three.add(model.object);
           this.fragments.core.update(true);
 
-          const jnnModel = cached.jnnModel;
+          // The same file may be reopened under another name; ids must follow the current model id.
+          const jnnModel = {
+            ...withStoreyHeights(withModelId(cached.jnnModel, name), this.storeyShift(model, coordMatrix)),
+            projectRotation,
+          };
           this.modelsMap.set(name, { model, jnnModel });
           this.parsedModel = jnnModel;
+          await this.measureTurnedBounds();
           this.updateCombinedBoundsAndFit(true);
 
           if (this.selection.size > 0) {
@@ -1478,6 +1755,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       // Yield to event loop before the heavy WASM parse (see docs/DUNG_SOM_B2.md)
       await new Promise((r) => setTimeout(r, 0));
 
+      dropRedundantOpenings(buffer);
       const model = await this.ifcLoader.load(buffer, true, name, {
         processData: {
           progressCallback: (p: any) => {
@@ -1548,7 +1826,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       // Yield before domain mapping
       await new Promise((r) => setTimeout(r, 0));
 
-      const jnnModel = mapIfcToJnnModel({
+      const parsedModel = mapIfcToJnnModel({
         modelId: name,
         filename: name,
         metadata,
@@ -1558,12 +1836,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         geometryLocalIds: geomIds,
         fileSize: buffer.byteLength,
       });
+      const jnnModel = { ...withStoreyHeights(parsedModel, this.storeyShift(model, coordMatrix)), projectRotation };
 
       // Yield after domain mapping
       await new Promise((r) => setTimeout(r, 0));
 
       this.modelsMap.set(name, { model, jnnModel });
       this.parsedModel = jnnModel;
+      await this.measureTurnedBounds();
       this.updateCombinedBoundsAndFit(true);
       this.configureControls();
       if (this.modelBounds && this.world) {
@@ -1628,6 +1908,11 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
   }
 
+  /** Height of IFC elevation 0 in viewer coordinates: That Open moves models close to the origin. */
+  private storeyShift(model: FragmentsModel, coordination: THREE.Matrix4): number {
+    return coordination.elements[13]! + model.object.position.y;
+  }
+
   removeModel(modelId: string): AdapterResult {
     const entry = this.modelsMap.get(modelId);
     if (!entry) {
@@ -1654,6 +1939,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.fragments.baseCoordinationMatrix = new THREE.Matrix4();
     }
     this.updateCombinedBoundsAndFit(false);
+    // The model that set the building's angle may be the one that left.
+    void this.measureTurnedBounds();
     this.refreshSelectionCenter();
     return okVoid;
   }
@@ -1667,6 +1954,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (this.fragments) {
       this.fragments.core.update(true);
     }
+    this.rebuildGrid();
     this.refreshSelectionCenter();
     return okVoid;
   }
@@ -1678,25 +1966,24 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
     const box = entry.model.box;
     if (box && !box.isEmpty()) {
-      this.resetPivotOffset();
-      this.world.camera.controls.fitToBox(box, true);
+      this.frameThreeBox(box);
       return okVoid;
     }
     return fail('failed', 'Model has empty bounding box.');
   }
 
-  getModelBounds(modelId?: string): AdapterResult<Bounds> {
+  getModelBounds(modelId?: string, rotation = 0): AdapterResult<Bounds> {
+    if (rotation && !modelId) {
+      const turned = this.boundsIn(rotation);
+      return turned ? ok(turned) : fail('not-loaded', 'No IFC model loaded.');
+    }
     if (modelId) {
       const entry = this.modelsMap.get(modelId);
       if (!entry || !entry.model.box || entry.model.box.isEmpty()) {
         return fail('not-found', `Model "${modelId}" bounds not found.`);
       }
       entry.model.object.updateMatrixWorld?.(true);
-      const worldBox = entry.model.box;
-      return ok({
-        min: [worldBox.min.x, -worldBox.max.z, worldBox.min.y],
-        max: [worldBox.max.x, -worldBox.min.z, worldBox.max.y],
-      });
+      return ok(turnedBox(boxToModelBounds(entry.model.box), rotation));
     }
     if (this.modelBounds) return ok(this.modelBounds);
     const updated = this.updateCombinedBoundsAndFit(false);
@@ -1722,6 +2009,10 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           break;
         }
       }
+      if (hasItems && this.planMode) {
+        void this.mergedBoxOf(ids).then((box) => box && this.frameThreeBox(box));
+        return okVoid;
+      }
       if (hasItems && this.highlighter) {
         this.resetPivotOffset();
         (this.highlighter as any).zoomSelection(modelIdMap).catch(console.error);
@@ -1729,62 +2020,115 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
     }
 
-    const combined = new THREE.Box3();
-    for (const entry of this.modelsMap.values()) {
-      if (entry.model.object.visible && entry.model.box && !entry.model.box.isEmpty()) {
-        combined.union(entry.model.box);
-      }
-    }
-    if (!combined.isEmpty()) {
-      this.resetPivotOffset();
-      this.world.camera.controls.fitToBox(combined, true);
-      return okVoid;
-    }
-    return fail('failed', 'Models have empty bounding box.');
+    return this.frameVisible() ? okVoid : fail('failed', 'Models have empty bounding box.');
   }
 
-  setViewPreset(preset: ViewPreset): AdapterResult {
+  setViewPreset(preset: ViewPreset, options?: { animate?: boolean; trueNorth?: boolean }): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
     const dirModel = PRESET_DIRS[preset];
     if (!dirModel) return fail('invalid-argument', `Unknown preset: ${preset}`);
 
-    this.resetPivotOffset();
-
-    const combined = new THREE.Box3();
-    for (const entry of this.modelsMap.values()) {
-      if (entry.model.object.visible && entry.model.box && !entry.model.box.isEmpty()) {
-        combined.union(entry.model.box);
-      }
+    const dir = turnedToThree(dirModel, options?.trueNorth ? 0 : this.buildingRotation());
+    const frame = () => {
+      if (!this.frameVisible(dir)) this.frameThreeBox(DEFAULT_BOX.clone(), dir);
+    };
+    if (!FACE_PRESETS.has(preset)) this.leaveFaceView(frame);
+    else if (this.currentProjection === 'orthographic') frame();
+    else {
+      this.setProjection('orthographic', () => {
+        frame();
+        // Only now: until the camera is on its way it still looks the old way.
+        this.faceView = true;
+      });
+      this.events.emit('projectionChange', { projection: 'orthographic' });
     }
-
-    const targetThree = new THREE.Vector3();
-    let distance = 25;
-    if (!combined.isEmpty()) {
-      combined.getCenter(targetThree);
-      const size = new THREE.Vector3();
-      combined.getSize(size);
-      distance = Math.max(size.x, size.y, size.z) * 1.8;
-    } else if (this.activeModel?.box && !this.activeModel.box.isEmpty()) {
-      this.activeModel.box.getCenter(targetThree);
-      const size = new THREE.Vector3();
-      this.activeModel.box.getSize(size);
-      distance = Math.max(size.x, size.y, size.z) * 1.8;
-    } else {
-      targetThree.set(0, 0, 0);
-    }
-
-    const dirThree = toThree(dirModel).normalize();
-    const posThree = targetThree.clone().addScaledVector(dirThree, distance);
-    this.world.camera.controls.setLookAt(
-      posThree.x,
-      posThree.y,
-      posThree.z,
-      targetThree.x,
-      targetThree.y,
-      targetThree.z,
-      true,
-    );
     return okVoid;
+  }
+
+  /** Whether the camera looks, or is flying to look, straight along an axis of the building or of the file. */
+  private looksAtFace(): boolean {
+    if (!this.world) return false;
+    const { controls } = this.world.camera;
+    return this.isFaceDirection(controls.getPosition(new THREE.Vector3()).sub(controls.getTarget(new THREE.Vector3())));
+  }
+
+  private isFaceDirection(dir: THREE.Vector3): boolean {
+    return [0, this.buildingRotation()].some((rotation) => {
+      const d = dir.clone().normalize().applyAxisAngle(UP, -THREE.MathUtils.degToRad(rotation));
+      return Math.max(Math.abs(d.x), Math.abs(d.y), Math.abs(d.z)) > 1 - 1e-6;
+    });
+  }
+
+  /**
+   * How far to step back when a flat view becomes perspective. The switch keeps the scale at the
+   * pivot; with the pivot at the back of the building the camera would land inside it. Seen whole,
+   * the scale is kept at the front of the building instead; close to a detail, at the detail.
+   */
+  private roomInFront(): number {
+    const frame = this.visibleFrame();
+    const cam = this.world?.camera.three;
+    if (!frame || !(cam instanceof THREE.OrthographicCamera)) return 0;
+    const turn = THREE.MathUtils.degToRad(frame.rotation);
+    const forward = cam.getWorldDirection(new THREE.Vector3()).applyAxisAngle(UP, -turn);
+    const pivot = this.world!.camera.controls.getTarget(new THREE.Vector3()).applyAxisAngle(UP, -turn);
+    const { min, max } = frame.box;
+    const nearest = new THREE.Vector3(
+      forward.x > 0 ? min.x : max.x,
+      forward.y > 0 ? min.y : max.y,
+      forward.z > 0 ? min.z : max.z,
+    );
+    const whole = frameBox(frame.box, forward.clone().negate(), 60, (cam.right - cam.left) / (cam.top - cam.bottom)).viewHeight;
+    const share = Math.min(1, (cam.top - cam.bottom) / cam.zoom / whole);
+    return Math.max(0, pivot.sub(nearest).dot(forward)) * share;
+  }
+
+  /** Back to perspective when the flat view came from looking at a side; `then` runs either way. */
+  private leaveFaceView(then?: () => void): void {
+    if (!this.faceView) return then?.();
+    this.faceView = false;
+    const room = then ? 0 : this.roomInFront();
+    this.setProjection('perspective', () => {
+      if (then) return then();
+      // The pivot keeps its place on the screen while the camera steps back.
+      const { controls } = this.world!.camera;
+      const k = (controls.distance + room) / controls.distance;
+      const offset = controls.getFocalOffset(new THREE.Vector3());
+      void controls.setFocalOffset(offset.x * k, offset.y * k, offset.z, false);
+      void controls.dollyTo(controls.distance * k, false);
+    });
+    this.events.emit('projectionChange', { projection: 'perspective' });
+  }
+
+  /** Frames what is visible. False when there is nothing to show. */
+  private frameVisible(dir?: THREE.Vector3, animate = true): boolean {
+    const frame = this.visibleFrame();
+    if (!frame) return false;
+    this.frameThreeBox(frame.box, dir, animate, frame.rotation);
+    return true;
+  }
+
+  /**
+   * Moves the camera so the box fills the view, seen from `dir` (default: keep the current direction).
+   * `rotation`: the box lies along axes turned by this many degrees.
+   */
+  private frameThreeBox(box: THREE.Box3, dir?: THREE.Vector3, animate = true, rotation = 0) {
+    if (!this.world) return;
+    const { controls, three: cam } = this.world.camera;
+    const from = dir ?? cam.getWorldDirection(new THREE.Vector3()).negate();
+    const dom = this.world.renderer?.three?.domElement;
+    const aspect = dom?.clientWidth && dom.clientHeight ? dom.clientWidth / dom.clientHeight : 1;
+    const turn = THREE.MathUtils.degToRad(rotation);
+    const { center, distance, viewHeight } = frameBox(
+      box,
+      from.clone().applyAxisAngle(UP, -turn),
+      this.world.camera.threePersp?.fov ?? 60,
+      aspect,
+    );
+    center.applyAxisAngle(UP, turn);
+    this.resetPivotOffset();
+    const pos = center.clone().addScaledVector(from.normalize(), distance);
+    void controls.setLookAt(pos.x, pos.y, pos.z, center.x, center.y, center.z, animate);
+    if (cam instanceof THREE.OrthographicCamera) void controls.zoomTo((cam.top - cam.bottom) / viewHeight, animate);
   }
 
   setCamera(state: CameraState, animate = false): AdapterResult {
@@ -1792,11 +2136,46 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.resetPivotOffset();
     const pos = toThree(state.position);
     const target = toThree(state.target);
-    this.world.camera.controls.setLookAt(pos.x, pos.y, pos.z, target.x, target.y, target.z, animate);
-    if (state.projection !== this.currentProjection) {
-      this.setProjection(state.projection);
-    }
+    // Runs after a projection switch, because switching changes the camera distance.
+    const place = () => {
+      if (!this.world) return;
+      const { controls, three: cam } = this.world.camera;
+      void controls.setLookAt(pos.x, pos.y, pos.z, target.x, target.y, target.z, animate);
+      if (state.viewHeight && cam instanceof THREE.OrthographicCamera) {
+        void controls.zoomTo((cam.top - cam.bottom) / state.viewHeight, animate);
+      }
+    };
+    if (state.projection !== this.currentProjection) return this.setProjection(state.projection, place);
+    this.faceView &&= this.isFaceDirection(pos.clone().sub(target));
+    place();
     return okVoid;
+  }
+
+  setPlanMode(on: boolean, rotation = 0): AdapterResult {
+    if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
+    // Looking down, tilted by a hair towards the bottom of the sheet: that sets which way is up.
+    const rad = THREE.MathUtils.degToRad(rotation);
+    const dir = toThree([Math.sin(rad) * 1e-4, -Math.cos(rad) * 1e-4, 1]);
+    if (this.planMode === on) {
+      if (on && rotation !== this.planRotation) {
+        // Turn the sheet about its middle, keeping the zoom.
+        this.planRotation = rotation;
+        const { controls } = this.world.camera;
+        const target = controls.getTarget(new THREE.Vector3());
+        const pos = target.clone().addScaledVector(dir.normalize(), controls.distance);
+        void controls.setLookAt(pos.x, pos.y, pos.z, target.x, target.y, target.z, false);
+      }
+      return okVoid;
+    }
+    this.planRotation = rotation;
+    this.planMode = on;
+    this.hidePivot();
+    this.applyMouseMapping(false);
+    if (!on) return okVoid;
+    return this.setProjection('orthographic', () => {
+      if (!this.planMode) return;
+      if (!this.frameVisible(dir, false)) this.frameThreeBox(DEFAULT_BOX.clone(), dir, false);
+    });
   }
 
   setNavigationSettings(s: NavigationSettings): AdapterResult {
@@ -1813,6 +2192,12 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   beginOrbit(): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
     const controls = this.world.camera.controls;
+    if (this.nav.preset === 'autodesk') {
+      ++this.anchorRequestId;
+      this.pendingRaycast = null;
+      this.applyOrbitPivot(null);
+      return okVoid;
+    }
     if (usesPivotAnchoring(this.nav.preset) && this.nav.orbitAroundSelection && this.selectionCenter) {
       ++this.anchorRequestId;
       this.pendingRaycast = null;
@@ -1824,6 +2209,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   orbitBy(deltaAzimuth: number, deltaPolar: number, animate = false): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
+    if (this.planMode) return okVoid;
     // ViewCube drag: tạm dừng tự xoay trong lúc kéo.
     this.markCameraAnimating(400);
     this.world.camera.controls.rotate(deltaAzimuth, deltaPolar, animate);
@@ -1834,27 +2220,48 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
     const posThree = this.world.camera.three.position.clone();
     const targetThree = new THREE.Vector3();
-    this.world.camera.controls.getTarget(targetThree);
+    const { controls, three: cam } = this.world.camera;
+    if (this.hasFocalOffset()) {
+      // After orbiting around a pivot the controls' target is that pivot, off the view axis.
+      cam.getWorldDirection(targetThree).multiplyScalar(controls.distance).add(posThree);
+    } else {
+      controls.getTarget(targetThree);
+    }
 
     return ok({
       position: toModel(posThree),
       target: toModel(targetThree),
       projection: this.currentProjection,
+      ...(cam instanceof THREE.OrthographicCamera ? { viewHeight: (cam.top - cam.bottom) / cam.zoom } : {}),
     });
   }
 
-  setProjection(projection: CameraState['projection']): AdapterResult {
+  setProjection(projection: CameraState['projection'], onReady?: () => void): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
+    if (projection !== this.currentProjection) this.faceView = false;
     this.currentProjection = projection;
     const target = projection === 'orthographic' ? 'Orthographic' : 'Perspective';
-    if (this.world.camera.projection.current !== target) {
-      this.world.camera.projection
-        .set(target)
-        .then(() => this.applyMouseMapping(false))
-        .catch((err) => {
-          console.warn('Failed to set projection:', err);
-        });
+    const { projection: manager } = this.world.camera;
+    if (this.projectionSwitch?.target !== target) {
+      if (manager.current === target) {
+        onReady?.();
+        return okVoid;
+      }
+      // One switch at a time: repeating a switch that is under way would change the camera distance twice.
+      const done = manager.set(target).then(() => {
+        if (this.projectionSwitch?.done === done) this.projectionSwitch = null;
+        // The switch can come in the middle of an orbit.
+        this.applyMouseMapping(this.gesture?.intent === 'orbit');
+      });
+      this.projectionSwitch = { target, done };
     }
+    this.projectionSwitch.done
+      .then(() => {
+        if (this.currentProjection === projection && !this.disposed) onReady?.();
+      })
+      .catch((err) => {
+        console.warn('Failed to set projection:', err);
+      });
     return okVoid;
   }
 
@@ -1862,6 +2269,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.currentTheme = theme;
     if (this.world?.scene?.three) {
       this.world.scene.three.background = new THREE.Color(THEME_COLORS[theme]);
+      this.rebuildGrid();
     }
   }
 
@@ -1930,18 +2338,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (!targetModel) return fail('not-loaded', 'No active IFC model.');
 
     try {
-      const items = await (targetModel as any).getItemsData([localId], {
-        attributesDefault: true,
-        relations: {
-          IsDefinedBy: {
-            attributes: true,
-            relations: {
-              HasProperties: { attributes: true, relations: false },
-              Quantities: { attributes: true, relations: false },
-            },
-          },
-        },
-      });
+      const items = await (targetModel as any).getItemsData([localId], PROPERTY_QUERY);
 
       const rawItem = items?.[0] as any;
       const parsed = parseItemPropertiesAndQuantities(rawItem);
@@ -1984,6 +2381,94 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
   }
 
+  /** Property sets of many elements at once. Native quantities are added as one extra set. */
+  async getPropertySets(ids: readonly string[]): Promise<Map<string, PropertySet[]>> {
+    const out = new Map<string, PropertySet[]>();
+    await this.forEachIdChunk(ids, async (model, modelId, localIds) => {
+      const items: any[] = await (model as any).getItemsData(localIds, PROPERTY_QUERY);
+      for (const item of items) {
+        const localId = item?._localId?.value;
+        if (localId === undefined || localId === null) continue;
+        const { properties, quantities } = parseItemPropertiesAndQuantities(item);
+        if (quantities.length > 0) {
+          properties.push({
+            name: 'Quantities',
+            properties: Object.fromEntries(quantities.map((q) => [q.name, q.value])),
+          });
+        }
+        out.set(`${modelId}:${localId}`, properties);
+      }
+    });
+    return out;
+  }
+
+  /** Bounding boxes in model coordinates (+Z up). Elements without geometry are left out. */
+  async getElementBoxes(ids: readonly string[]): Promise<Map<string, Bounds>> {
+    const out = new Map<string, Bounds>();
+    await this.forEachIdChunk(ids, async (model, modelId, localIds) => {
+      const boxes = await model.getBoxes(localIds);
+      localIds.forEach((localId, i) => {
+        const box = boxes[i];
+        if (box && !box.isEmpty()) out.set(`${modelId}:${localId}`, boxToModelBounds(box));
+      });
+    });
+    return out;
+  }
+
+  async getBoundsOf(ids: readonly string[], rotation = 0): Promise<Bounds | null> {
+    const parts: Bounds[] = [];
+    for (const [modelId, localIds] of Object.entries(this.toModelIdMap(ids))) {
+      const model = this.modelsMap.get(modelId)?.model;
+      const bounds = model && (await this.tightBounds(model, [...localIds], rotation));
+      if (bounds) parts.push(bounds);
+    }
+    return parts.length > 0 ? parts.reduce(unionBounds) : null;
+  }
+
+  /** Triangle meshes in model coordinates (+Z up) for the clash engine. Elements without geometry are left out. */
+  async extractElementGeometries(ids: readonly string[]): Promise<SerializedElementPayload[]> {
+    const out: SerializedElementPayload[] = [];
+    const elements = new Map<string, JnnElement>();
+    for (const { jnnModel } of this.modelsMap.values()) {
+      for (const el of jnnModel.elements) elements.set(el.id, el);
+    }
+    await this.forEachIdChunk(ids, async (model, modelId, localIds) => {
+      for (const geo of await extractElementGeometry(model, localIds)) {
+        const id = `${modelId}:${geo.localId}`;
+        const el = elements.get(id);
+        const pos = geo.positions;
+        sceneToModelInPlace(pos);
+        out.push({
+          id,
+          modelId,
+          guid: el?.globalId ?? undefined,
+          ifcClass: el?.category,
+          positions: pos.buffer as ArrayBuffer,
+          indices: geo.indices.buffer as ArrayBuffer,
+          box: boxToModelBounds(geo.box),
+        });
+      }
+    });
+    return out;
+  }
+
+  /** Splits element ids by model and into chunks small enough to keep the UI responsive. */
+  private async forEachIdChunk(
+    ids: readonly string[],
+    run: (model: FragmentsModel, modelId: string, localIds: number[]) => Promise<void>,
+    chunkSize = 200,
+  ): Promise<void> {
+    if (ids.length === 0) return;
+    for (const [modelId, localIdSet] of Object.entries(this.toModelIdMap(ids))) {
+      const model = this.modelsMap.get(modelId)?.model;
+      if (!model) continue;
+      const localIds = [...localIdSet];
+      for (let i = 0; i < localIds.length; i += chunkSize) {
+        await run(model, modelId, localIds.slice(i, i + chunkSize));
+      }
+    }
+  }
+
   setHidden(ids: readonly string[]): AdapterResult {
     this.visibility = { hidden: new Set(ids), isolated: this.visibility.isolated };
     this.applyVisibility();
@@ -1993,6 +2478,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   isolate(ids: readonly string[]): AdapterResult {
     this.visibility = { hidden: this.visibility.hidden, isolated: new Set(ids) };
+    void this.refreshIsolatedBounds();
     this.applyVisibility();
     this.refreshSelectionCenter();
     return okVoid;
@@ -2000,7 +2486,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   setSection(spec: SectionSpec | null, force = false): AdapterResult {
     if (!force && this.currentSection === spec) return okVoid;
-    if (!force && this.currentSection && spec && this.currentSection.kind === spec.kind) {
+    const sameAxes = (this.currentSection?.rotation ?? 0) === (spec?.rotation ?? 0);
+    if (!force && sameAxes && this.currentSection && spec && this.currentSection.kind === spec.kind) {
       if (spec.kind === 'plane' && this.currentSection.kind === 'plane') {
         if (
           spec.axis === this.currentSection.axis &&
@@ -2036,14 +2523,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.sectionHelper = null;
     }
 
-    if (this.activeClipEdges) {
-      try {
-        this.activeClipEdges.dispose();
-      } catch (err) {
-        console.warn('ClipEdges dispose failed:', err);
-      }
-      this.activeClipEdges = null;
-    }
+    this.clearSectionCaps();
 
     if (!spec) {
       this.clipPlanes = [];
@@ -2066,7 +2546,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       return okVoid;
     }
 
-    if (!this.modelBounds) return fail('not-loaded', 'No model loaded.');
+    const { rotation = 0 } = spec;
+    const bounds = this.boundsIn(rotation);
+    if (!bounds) return fail('not-loaded', 'No model loaded.');
 
     let threePlanes: THREE.Plane[] = [];
     if (spec.kind === 'plane') {
@@ -2076,7 +2558,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           ? (spec.flipped ? [0, 1, 0] : [0, -1, 0])
           : (spec.flipped ? [0, 0, 1] : [0, 0, -1]);
       const modelOffset = spec.flipped ? -spec.offset : spec.offset;
-      const normalThree = toThree(modelNormal as Vec3);
+      const normalThree = turnedToThree(modelNormal as Vec3, rotation);
       threePlanes = [new THREE.Plane(normalThree, modelOffset)];
     } else {
       for (let i = 0; i < 3; i++) {
@@ -2084,18 +2566,18 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
       // X axis
       threePlanes.push(
-        new THREE.Plane(toThree([1, 0, 0]), -spec.min[0]!),
-        new THREE.Plane(toThree([-1, 0, 0]), spec.max[0]!),
+        new THREE.Plane(turnedToThree([1, 0, 0], rotation), -spec.min[0]!),
+        new THREE.Plane(turnedToThree([-1, 0, 0], rotation), spec.max[0]!),
       );
       // Y axis
       threePlanes.push(
-        new THREE.Plane(toThree([0, 1, 0]), -spec.min[1]!),
-        new THREE.Plane(toThree([0, -1, 0]), spec.max[1]!),
+        new THREE.Plane(turnedToThree([0, 1, 0], rotation), -spec.min[1]!),
+        new THREE.Plane(turnedToThree([0, -1, 0], rotation), spec.max[1]!),
       );
       // Z axis
       threePlanes.push(
-        new THREE.Plane(toThree([0, 0, 1]), -spec.min[2]!),
-        new THREE.Plane(toThree([0, 0, -1]), spec.max[2]!),
+        new THREE.Plane(turnedToThree([0, 0, 1], rotation), -spec.min[2]!),
+        new THREE.Plane(turnedToThree([0, 0, -1], rotation), spec.max[2]!),
       );
     }
 
@@ -2115,7 +2597,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.fragments.core.update(true);
     }
 
-    this.sectionHelper = this.buildSectionHelper(spec, this.modelBounds);
+    this.sectionHelper = this.buildSectionHelper(spec, bounds);
+    // Built along the section's own axes, then turned with them.
+    this.sectionHelper.rotation.y = THREE.MathUtils.degToRad(rotation);
     this.sectionHelper.visible = this.sectionFrameVisible;
     if (this.world?.scene?.three) {
       this.world.scene.three.add(this.sectionHelper);
@@ -2125,9 +2609,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       if (spec.kind === 'box') {
         this.sectionGizmo.setBox(spec.min, spec.max);
       } else {
-        const bounds = this.modelBounds ?? { min: [-25, -25, -10], max: [25, 25, 25] };
         this.sectionGizmo.setPlane(spec.axis, spec.offset, spec.flipped, bounds);
       }
+      this.sectionGizmo.setRotation(rotation);
       this.sectionGizmo.visible = this.sectionFrameVisible;
       if (this.world) {
         const h = this.world.renderer?.three?.domElement?.clientHeight || 600;
@@ -2135,23 +2619,46 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
     }
 
-    // Generate section caps and edges for plane cuts
-    if (spec.kind === 'plane' && this.clipStyler && this.world && threePlanes[0]) {
+    if (spec.kind === 'plane') {
+      this.createSectionCaps(threePlanes);
+    } else {
+      // Only the faces that pass through the model; the outer ones have nothing to fill.
+      const { min, max } = bounds;
+      const inside = (v: number, axis: number) => v > min[axis]! && v < max[axis]!;
+      const cutting = threePlanes.filter((_, k) => inside(k % 2 === 0 ? spec.min[k >> 1]! : spec.max[k >> 1]!, k >> 1));
+      // Wait for the sliders to stop: every face is a cut through the whole model.
+      this.sectionCapsTimer = setTimeout(() => this.createSectionCaps(cutting), 80);
+    }
+
+    return okVoid;
+  }
+
+  /** Dark fill and outline where the section cuts through elements. */
+  private createSectionCaps(planes: THREE.Plane[]) {
+    if (!this.clipStyler || !this.world || this.disposed) return;
+    for (const plane of planes) {
       try {
-        const clipEdges = this.clipStyler.create(threePlanes[0], {
-          world: this.world,
-          link: false,
-        });
+        const clipEdges = this.clipStyler.create(plane, { world: this.world, link: false });
         clipEdges.items.set('default', { style: 'default' });
         clipEdges.visible = true;
         clipEdges.update().catch((err) => console.warn('ClipEdges update failed:', err));
-        this.activeClipEdges = clipEdges;
+        this.sectionCaps.push(clipEdges);
       } catch (err) {
         console.warn('ClipStyler create failed:', err);
       }
     }
+  }
 
-    return okVoid;
+  private clearSectionCaps() {
+    if (this.sectionCapsTimer) clearTimeout(this.sectionCapsTimer);
+    this.sectionCapsTimer = null;
+    for (const caps of this.sectionCaps.splice(0)) {
+      try {
+        caps.dispose();
+      } catch (err) {
+        console.warn('ClipEdges dispose failed:', err);
+      }
+    }
   }
 
   setSectionFrameVisible(visible: boolean): AdapterResult {
@@ -2230,6 +2737,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private applySectionPlanesFast(spec: SectionSpec): void {
     this.pendingFastSpec = spec;
     this.currentSection = spec;
+    // The fill would stay behind at the old position; it is redrawn when the drag ends.
+    this.clearSectionCaps();
     if (this.sectionFastRafId !== null) return;
 
     this.sectionFastRafId = requestAnimationFrame(() => {
@@ -2268,8 +2777,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         }
       } else if (targetSpec.kind === 'plane' && this.clipPlanes.length === 1) {
         this.clipPlanes[0]!.constant = targetSpec.flipped ? -targetSpec.offset : targetSpec.offset;
-        if (this.sectionHelper && this.sectionHelper.children[0] && this.modelBounds) {
-          const c = boundsCenter(this.modelBounds);
+        const bounds = this.boundsIn(targetSpec.rotation) ?? { min: [-25, -25, -10], max: [25, 25, 25] };
+        if (this.sectionHelper && this.sectionHelper.children[0]) {
+          const c = boundsCenter(bounds);
           if (targetSpec.axis === 'x') {
             this.sectionHelper.children[0]!.position.set(targetSpec.offset, c[2], -c[1]);
           } else if (targetSpec.axis === 'y') {
@@ -2279,7 +2789,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           }
         }
         if (this.sectionGizmo) {
-          const bounds = this.modelBounds ?? { min: [-25, -25, -10], max: [25, 25, 25] };
           this.sectionGizmo.setPlane(targetSpec.axis, targetSpec.offset, targetSpec.flipped, bounds);
           if (this.world) {
             const h = this.world.renderer?.three?.domElement?.clientHeight || 600;
@@ -2885,6 +3394,12 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (!ids.length) {
       return;
     }
+    const box = await this.mergedBoxOf(ids);
+    if (req !== this.selectionCenterReq || this.disposed) return;
+    this.selectionCenter = box?.getCenter(new THREE.Vector3()) ?? null;
+  }
+
+  private async mergedBoxOf(ids: readonly string[]): Promise<THREE.Box3 | null> {
     const box = new THREE.Box3();
     const modelMap = this.toModelIdMap(ids);
     for (const [modelKey, localIds] of Object.entries(modelMap)) {
@@ -2903,8 +3418,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         box.union(entry.model.box);
       }
     }
-    if (req !== this.selectionCenterReq || this.disposed) return;
-    this.selectionCenter = box.isEmpty() ? null : box.getCenter(new THREE.Vector3());
+    return box.isEmpty() ? null : box;
   }
 
   async pickAt(clientX: number, clientY: number): Promise<PickResult | null> {
@@ -3003,16 +3517,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (now - this.lastHoverAt < 40) return;
     this.lastHoverAt = now;
     const hit = await this.pickAt(ev.clientX, ev.clientY);
-    if (hit) {
-      this.lastHover = {
-        x: ev.clientX,
-        y: ev.clientY,
-        t: performance.now(),
-        point: toThree(hit.point),
-      };
-    } else {
-      this.lastHover = null;
-    }
+    this.rememberHover(hit, ev.clientX, ev.clientY);
     const id = hit?.elementId ?? null;
     if (id !== this.hovered) {
       this.hovered = id;
@@ -3030,6 +3535,10 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.events.emit('hover', { elementId: id });
     }
   };
+
+  private rememberHover(hit: PickResult | null, x: number, y: number) {
+    this.lastHover = hit ? { x, y, t: performance.now(), point: toThree(hit.point) } : null;
+  }
 
   private onPointerLeave = () => {
     if (this.hovered) {
@@ -3111,12 +3620,15 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       if (this.currentMeasureTool) {
         this.setMeasureTool(null);
       }
-      if (this.currentProjection !== 'perspective') {
-        this.setProjection('perspective');
-      }
-      this.world.camera.set('FirstPerson');
-      this.world.camera.controls.mouseButtons.left = CameraControls.ACTION.ROTATE;
+      const flat = this.currentProjection !== 'perspective';
       this.walkMode = true;
+      // That Open refuses to walk with a flat camera, so this waits for the switch.
+      this.setProjection('perspective', () => {
+        if (!this.walkMode || !this.world) return;
+        this.world.camera.set('FirstPerson');
+        this.world.camera.controls.mouseButtons.left = CameraControls.ACTION.ROTATE;
+      });
+      if (flat) this.events.emit('projectionChange', { projection: 'perspective' });
       this.walkActiveKeys.clear();
       this.lastWalkTime = 0;
       window.addEventListener('keydown', this.onWalkKeyDown);
@@ -3155,7 +3667,12 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     maxHeight?: number;
   }): Promise<string | null> {
     if (!this.world?.renderer?.three || !this.world.scene?.three || !this.world.camera?.three) return null;
+    // Section handles are controls, not part of the picture.
+    const gizmo = this.sectionGizmo?.group;
+    const gizmoShown = gizmo?.visible ?? false;
+    if (gizmo) gizmo.visible = false;
     this.world.renderer.three.render(this.world.scene.three, this.world.camera.three);
+    if (gizmo) gizmo.visible = gizmoShown;
     const dom = this.world.renderer.three.domElement;
     const mime = options?.mimeType || 'image/png';
     const quality = options?.quality ?? 0.92;

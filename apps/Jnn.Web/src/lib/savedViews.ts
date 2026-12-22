@@ -12,6 +12,8 @@ export interface SavedView {
   xray: boolean;
   thumbnail: string;
   createdAt: number;
+  /** Remark printed in the report. */
+  note?: string;
 }
 
 export const MAX_SAVED_VIEWS = 50;
@@ -48,14 +50,22 @@ export function loadSavedViews(modelId: string): SavedView[] {
   }
 }
 
-export function saveSavedViews(modelId: string, views: SavedView[]): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+export function saveSavedViews(modelId: string, views: SavedView[]): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
   try {
     const valid = views.filter(isValidSavedView).slice(0, MAX_SAVED_VIEWS);
     window.localStorage.setItem(getSavedViewsStorageKey(modelId), JSON.stringify(valid));
+    return true;
   } catch (err) {
     console.warn('Failed to save views to localStorage:', err);
+    return false;
   }
+}
+
+/** Joins two lists without repeating a view, newest first. */
+export function mergeSavedViews(a: readonly SavedView[], b: readonly SavedView[]): SavedView[] {
+  const byId = new Map([...b, ...a].map((v) => [v.id, v]));
+  return [...byId.values()].sort((x, y) => y.createdAt - x.createdAt).slice(0, MAX_SAVED_VIEWS);
 }
 
 export function exportSavedViewsJson(views: SavedView[]): string {

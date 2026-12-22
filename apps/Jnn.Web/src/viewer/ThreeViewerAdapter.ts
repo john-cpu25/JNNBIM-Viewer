@@ -283,7 +283,7 @@ export class ThreeViewerAdapter implements ViewerAdapter {
     this.modelBounds = bounds;
     this.buildGrid(bounds);
     this.refreshAll();
-    this.setViewPreset('iso', false);
+    this.setViewPreset('iso', { animate: false });
     if (skipped) console.warn(`[JNN] ${skipped} element(s) without displayable geometry were skipped.`);
     return ok({ elementCount: this.entries.size, bounds });
   }
@@ -520,7 +520,7 @@ export class ThreeViewerAdapter implements ViewerAdapter {
 
   private orthoHalfHeight = 20;
 
-  setViewPreset(preset: ViewPreset, animate = true): AdapterResult {
+  setViewPreset(preset: ViewPreset, { animate = true }: { animate?: boolean } = {}): AdapterResult {
     if (!this.modelBounds || isEmpty(this.modelBounds)) return fail('not-loaded', 'No model loaded.');
     const vis = this.visibleBounds() ?? this.modelBounds;
     const dir = toThree(PRESET_DIRS[preset]).normalize();

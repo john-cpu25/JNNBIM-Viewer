@@ -87,6 +87,10 @@ export async function runClashTest(
   const candidates: CandidatePair[] = sweepAndPrune(setA, setB, {
     tolerance: broadTolerance,
     ignoreSameElement,
+  }).filter((pair) => {
+    if (!testConfig.ignoreSameModel) return true;
+    const modelA = elementMap.get(pair.aId)?.modelId;
+    return modelA === undefined || modelA !== elementMap.get(pair.bId)?.modelId;
   });
 
   const totalCandidates = candidates.length;

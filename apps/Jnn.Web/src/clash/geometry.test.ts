@@ -144,3 +144,17 @@ describe('geometry extraction and MeshBVH', () => {
   });
 });
 
+describe('extractElementGeometry with items that have no geometry', () => {
+  it('keeps each mesh on its own element when the library skips items', async () => {
+    const mesh = (localId: number, x: number) => ({
+      localId,
+      transform: new THREE.Matrix4().makeTranslation(x, 0, 0),
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+    });
+    // 1 and 3 have no geometry and are missing from the result.
+    const model = { getItemsGeometry: async () => [[mesh(2, 20)], [mesh(4, 40)]] as MeshData[][] };
+    const result = await extractElementGeometry(model, [1, 2, 3, 4]);
+    expect(result.map((r) => [r.localId, r.box.min.x])).toEqual([[2, 20], [4, 40]]);
+  });
+});

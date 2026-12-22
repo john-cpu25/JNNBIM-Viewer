@@ -5,6 +5,7 @@ export type ClashType = 'Hard' | 'Clearance' | 'Duplicates';
 
 export interface NarrowphaseElement {
   id: string | number;
+  modelId?: string;
   guid?: string;
   ifcClass?: string;
   box: THREE.Box3;

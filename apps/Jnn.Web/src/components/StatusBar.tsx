@@ -11,7 +11,7 @@ export function StatusBar() {
     [state.model, state.visibility],
   );
   const s = state.section;
-  const sectionText = !s ? null : s.kind === 'plane' ? `Section ${s.axis.toUpperCase()} @ ${s.offset.toFixed(2)} m` : 'Section box';
+  const sectionText = !s ? null : state.plan ? `Plan · cut +${state.plan.cutHeight.toFixed(2)} m` : s.kind === 'plane' ? `Section ${s.axis.toUpperCase()} @ ${s.offset.toFixed(2)} m` : 'Section box';
   return (
     <footer
       className="flex h-6 shrink-0 items-center gap-4 border-t border-line bg-surface px-3 text-[11px] text-muted tabular"

@@ -14,6 +14,7 @@ import { isSampleMode, Viewport } from './components/Viewport';
 import { StatusBar } from './components/StatusBar';
 import { MobileNav } from './components/MobileNav';
 import { Notices } from './components/Notices';
+import { CollapseHandle, PanelRail } from './components/SidePanels';
 import { cn } from './lib/cn';
 import { I18nProvider } from './i18n';
 
@@ -62,14 +63,18 @@ export default function App() {
             {showExplorer && (
               <aside className={panelClass('left')} aria-label="Model explorer" data-testid="explorer-panel">
                 <Explorer />
+                {!isNarrow && <CollapseHandle side="left" />}
               </aside>
             )}
+            {!isNarrow && !showExplorer && <PanelRail side="left" />}
             <section className="relative min-w-0 flex-1" aria-label="3D viewer">
               <Viewport model={state.model} onViewer={setViewer} compact={isNarrow} />
             </section>
+            {!isNarrow && !showProperties && <PanelRail side="right" />}
             {showProperties && (
               <aside className={panelClass('right')} aria-label="Properties and Clash" data-testid="properties-panel">
                 <RightPanel />
+                {!isNarrow && <CollapseHandle side="right" />}
               </aside>
             )}
             <Notices />

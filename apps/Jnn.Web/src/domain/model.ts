@@ -81,8 +81,14 @@ export interface JnnElement {
 export interface Storey {
   id: string;
   name: string;
+  /** Elevation written in the file; shown to the user. */
   elevation: number;
+  /** Height in viewer coordinates. Differs from `elevation` when the viewer moved the model to the origin. */
+  z?: number;
 }
+
+/** Height to cut at or measure from, in viewer coordinates. */
+export const storeyZ = (s: { elevation: number; z?: number }): number => s.z ?? s.elevation;
 
 export interface JnnModel {
   schemaVersion: string;
@@ -101,6 +107,8 @@ export interface JnnModel {
   application?: string;
   fileSize?: number;
   ifcSchema?: string;
+  /** Degrees from the file's X axis to the building's own X axis (project north vs true north). */
+  projectRotation?: number;
 }
 
 export const IDENTITY_TRANSFORM: Transform = Object.freeze([
@@ -173,7 +181,7 @@ export function createFederatedModel(models: FederatedModel[]): JnnModel {
       }
     }
   }
-  const storeys = [...storeyMap.values()].sort((a, b) => a.elevation - b.elevation);
+  const storeys = [...storeyMap.values()].sort((a, b) => storeyZ(a) - storeyZ(b));
   const totalSize = models.reduce((acc, m) => acc + (m.jnnModel.fileSize ?? 0), 0);
 
   return {
@@ -188,6 +196,7 @@ export function createFederatedModel(models: FederatedModel[]): JnnModel {
     units: first.units,
     upAxis: 'Z',
     storeys,
+    projectRotation: first.projectRotation,
     elements: allElements,
     fileSize: totalSize > 0 ? totalSize : undefined,
     ifcSchema: [...new Set(models.map((m) => m.schema).filter(Boolean))].join(', ') || undefined,

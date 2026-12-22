@@ -25,7 +25,7 @@ export interface MouseMapping {
 /** Sơ đồ nền (khi không trong gesture xoay). */
 export function baseMapping(preset: NavigationPreset, ortho: boolean): MouseMapping {
   const wheel = ortho ? A.ZOOM : A.DOLLY;
-  return preset === 'revit'
+  return preset === 'revit' || preset === 'autodesk'
     ? { left: A.NONE, middle: A.TRUCK, right: A.TRUCK, wheel }
     : { left: A.ROTATE, middle: A.TRUCK, right: A.TRUCK, wheel };
 }
@@ -106,6 +106,10 @@ export function intentOnDown(
     if (button === 1 || button === 2) return 'pan';
     return 'none';
   }
+  if (preset === 'autodesk' && button === 0) {
+    // Kéo trái = xoay (sau ngưỡng 4px, để click không làm đổi tâm xoay). Ctrl + kéo trái = kéo khung.
+    return ctrl ? 'none' : 'orbit-pending';
+  }
   if (shift && (button === 0 || button === 1)) return 'orbit-pending';
   if (button === 0) return preset === 'classic' ? 'orbit-pending' : 'none';
   if (button === 1 || button === 2) return 'pan';
@@ -177,6 +181,63 @@ export function choosePivot(
   const center = new THREE.Vector3();
   bounds.getCenter(center);
   return center;
+}
+
+export type OrbitPivotSource = 'selection' | 'cursor' | 'model' | 'view';
+
+/**
+ * Orbit pivot of the 'autodesk' preset, first match wins:
+ * the selected elements, the point of the model under the cursor, the centre of
+ * what is visible, the point the camera looks at. The selection and the model
+ * centre count only while they are on screen: orbiting around something the
+ * user cannot see makes the view swing away.
+ */
+export function orbitPivotFor(c: {
+  selection: THREE.Vector3 | null;
+  cursor: THREE.Vector3 | null;
+  modelCenter: THREE.Vector3 | null;
+  viewTarget: THREE.Vector3;
+  onScreen: (p: THREE.Vector3) => boolean;
+}): { point: THREE.Vector3; source: OrbitPivotSource } {
+  if (c.selection && c.onScreen(c.selection)) return { point: c.selection.clone(), source: 'selection' };
+  if (c.cursor) return { point: c.cursor.clone(), source: 'cursor' };
+  if (c.modelCenter && c.onScreen(c.modelCenter)) return { point: c.modelCenter.clone(), source: 'model' };
+  return { point: c.viewTarget.clone(), source: 'view' };
+}
+
+/**
+ * Camera distance (perspective) and view height (orthographic) that show a whole box
+ * from direction `dir` (from the target to the camera), with a small margin.
+ */
+export function frameBox(
+  box: THREE.Box3,
+  dir: THREE.Vector3,
+  fovDeg: number,
+  aspect: number,
+  margin = 1.08,
+): { center: THREE.Vector3; distance: number; viewHeight: number } {
+  const center = box.getCenter(new THREE.Vector3());
+  const forward = dir.clone().normalize().negate();
+  const right = forward.clone().cross(new THREE.Vector3(0, 1, 0));
+  // A plan looks down with a tiny tilt that carries its heading; only an exact vertical has none.
+  if (right.lengthSq() < 1e-14) right.set(1, 0, 0);
+  right.normalize();
+  const up = right.clone().cross(forward);
+  const tanV = Math.tan(THREE.MathUtils.degToRad(fovDeg / 2));
+  const tanH = tanV * aspect;
+
+  let distance = 0.5;
+  let viewHeight = 0.5;
+  for (const x of [box.min.x, box.max.x])
+    for (const y of [box.min.y, box.max.y])
+      for (const z of [box.min.z, box.max.z]) {
+        const corner = new THREE.Vector3(x, y, z).sub(center);
+        const w = Math.abs(corner.dot(right)) * margin;
+        const h = Math.abs(corner.dot(up)) * margin;
+        distance = Math.max(distance, Math.max(w / tanH, h / tanV) - corner.dot(forward));
+        viewHeight = Math.max(viewHeight, 2 * h, (2 * w) / aspect);
+      }
+  return { center, distance, viewHeight };
 }
 
 /**

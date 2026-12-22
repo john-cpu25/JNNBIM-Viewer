@@ -18,6 +18,8 @@ import type { ClashRecord, ClashStatus } from '../clash/clashResults';
 import type { ClashTestItem } from '../clash/clashState';
 import { exportClashCSV, exportClashExcel, exportClashHTML, downloadFile } from '../clash/clashExport';
 import { exportClashTestToBCF } from '../clash/bcfExport';
+import { cubeAround } from '../viewer/sectionMath';
+import { toTurned, turnedBy } from '../viewer/turnedBounds';
 import { cn } from '../lib/cn';
 import { useTranslation } from '../i18n';
 
@@ -38,7 +40,7 @@ export function ClashResultsTable({
   onSelectClash,
   onUpdateRecord,
 }: ClashResultsTableProps) {
-  const { viewer, dispatch } = useApp();
+  const { state, viewer, dispatch } = useApp();
   const { t, locale } = useTranslation();
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
@@ -112,21 +114,20 @@ export function ClashResultsTable({
 
     // 3. Section box around clash point if enabled
     if (enableSectionBox && selectedRecord.point) {
-      const [px, py, pz] = selectedRecord.point;
-      const radius = 1.2; // 2.4m cube
+      const rotation = state.model.projectRotation ?? 0;
       dispatch({
         type: 'setSection',
         section: {
           kind: 'box',
-          min: [px - radius, py - radius, pz - radius],
-          max: [px + radius, py + radius, pz + radius],
+          ...cubeAround(toTurned(selectedRecord.point, rotation), 2.4),
+          ...turnedBy(rotation),
         },
         origin: 'clash',
       });
     } else {
       dispatch({ type: 'setSection', section: null });
     }
-  }, [selectedRecord, viewer, dispatch, enableSectionBox]);
+  }, [selectedRecord, viewer, dispatch, enableSectionBox, state.model.projectRotation]);
 
   // Handle keyboard navigation: Up/Down arrow and 1-5 for status
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

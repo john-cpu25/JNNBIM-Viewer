@@ -93,6 +93,9 @@ export const IFC_ENGLISH_CATEGORIES: Record<string, string> = {
   IfcDistributionElement: 'MEP Elements',
 };
 
+/** Storey value of elements that sit outside every storey. */
+const UNASSIGNED = '(Unassigned)';
+
 /** Convert raw IFC category (e.g. IFCWALL) to canonical PascalCase (IfcWall) */
 export function toIfcClassName(rawCategory: string | null | undefined): string {
   if (!rawCategory) return 'IfcProduct';
@@ -169,14 +172,14 @@ export function parseSpatialStructure(root: SpatialNode): ParsedSpatialResult {
     // Leaf elements or sub-group categories (e.g. IFCWALL, IFCSLAB, IFCSPACE, IFCROOF)
     if (node.localId && !node.children) {
       allElementLocalIds.add(node.localId);
-      elementStoreyMap.set(node.localId, currentStorey ?? '(Unassigned)');
+      elementStoreyMap.set(node.localId, currentStorey ?? UNASSIGNED);
     }
 
     if (node.children) {
       // If node represents an intermediate element with children (e.g. IFCROOF with slab children)
       if (node.localId) {
         allElementLocalIds.add(node.localId);
-        elementStoreyMap.set(node.localId, currentStorey ?? '(Unassigned)');
+        elementStoreyMap.set(node.localId, currentStorey ?? UNASSIGNED);
       }
       for (const child of node.children) {
         traverse(child, nextStorey);
@@ -194,6 +197,38 @@ export function parseSpatialStructure(root: SpatialNode): ParsedSpatialResult {
     elementStoreyMap,
     allElementLocalIds: [...allElementLocalIds],
   };
+}
+
+/** Ids of assemblies (roof, stair, curtain wall...) whose geometry sits on their parts. */
+export function assembliesWithGeometry(root: SpatialNode, geometryLocalIds: ReadonlySet<number>): Set<number> {
+  const result = new Set<number>();
+  const visit = (node: SpatialNode): boolean => {
+    let partHasGeometry = false;
+    for (const child of node.children ?? []) {
+      if (visit(child)) partHasGeometry = true;
+    }
+    if (partHasGeometry && node.localId) result.add(node.localId);
+    return partHasGeometry || (!!node.localId && geometryLocalIds.has(node.localId));
+  };
+  visit(root);
+  return result;
+}
+
+/** Returns the model with every element id rewritten for `modelId`. */
+export function withModelId(model: JnnModel, modelId: string): JnnModel {
+  if (model.modelId === modelId) return model;
+  return {
+    ...model,
+    modelId,
+    name: modelId,
+    elements: model.elements.map((el) => ({ ...el, modelId, id: `${modelId}:${el.sourceElementId}` })),
+  };
+}
+
+/** Sets each storey's height in viewer coordinates; `shift` is where elevation 0 ended up. */
+export function withStoreyHeights(model: JnnModel, shift: number): JnnModel {
+  if (!Number.isFinite(shift)) return model;
+  return { ...model, storeys: model.storeys.map((s) => ({ ...s, z: s.elevation + shift })) };
 }
 
 export interface MapIfcOptions {
@@ -272,6 +307,7 @@ export function mapIfcToJnnModel(options: MapIfcOptions): JnnModel {
   }
 
   const elements: JnnElement[] = [];
+  const assemblies = spatialRoot ? assembliesWithGeometry(spatialRoot, geometryLocalIds) : new Set<number>();
 
   for (const item of itemsBasicData) {
     const localId = item._localId?.value;
@@ -282,8 +318,9 @@ export function mapIfcToJnnModel(options: MapIfcOptions): JnnModel {
     const globalId = item._guid?.value ?? null;
     const name = item.Name?.value || `${ifcClass} #${localId}`;
     const type = item.ObjectType?.value || item.Tag?.value || ifcClass;
-    const storey = elementStoreyMap.get(localId) ?? storeys[0]?.name ?? '(Unassigned)';
-    const hasGeometry = geometryLocalIds.size === 0 || geometryLocalIds.has(localId);
+    const rawStorey = elementStoreyMap.get(localId);
+    const storey = rawStorey === undefined || rawStorey === UNASSIGNED ? null : rawStorey;
+    const hasGeometry = geometryLocalIds.size === 0 || geometryLocalIds.has(localId) || assemblies.has(localId);
     const geometryStatus: GeometryStatus = hasGeometry ? 'ok' : 'missing';
 
     elements.push({

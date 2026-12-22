@@ -8,6 +8,14 @@ import type { Locale, TranslationKey } from './types';
 import { vi } from './vi';
 import { en } from './en';
 
+/** Locale outside React, where `useTranslation` is not available. */
+export function currentLocale(): Locale {
+  try {
+    if (localStorage.getItem('jnn-locale') === 'en') return 'en';
+  } catch {}
+  return 'vi';
+}
+
 export function translate(
   key: TranslationKey,
   params?: Record<string, string | number>,

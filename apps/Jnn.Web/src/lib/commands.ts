@@ -3,7 +3,10 @@ import type { Action, AppState } from '../state/store';
 import { defaultPlane } from '../state/store';
 import { boundsOf, isEmpty, pad } from '../domain/bounds';
 import { isVisible } from '../domain/visibility';
-import type { ViewerAdapter, ViewerCapability } from '../viewer/ViewerAdapter';
+import type { Bounds, ViewerAdapter, ViewerCapability } from '../viewer/ViewerAdapter';
+import { turnedBy } from '../viewer/turnedBounds';
+import { currentLocale, translate } from '../i18n';
+import { captureSavedView } from './captureSavedView';
 
 export type CommandId =
   | 'fit'
@@ -14,6 +17,16 @@ export type CommandId =
   | 'xray'
   | 'sectionPlane'
   | 'sectionBox'
+  | 'sectionX'
+  | 'sectionY'
+  | 'sectionZ'
+  | 'sectionSelection'
+  | 'sectionModelBox'
+  | 'sectionPick'
+  | 'sectionSmallBox'
+  | 'togglePlan'
+  | 'sectionOff'
+  | 'saveView'
   | 'projection'
   | 'toggleGrid'
   | 'selectAll'
@@ -31,10 +44,44 @@ export const COMMAND_CAPABILITY: Partial<Record<CommandId, ViewerCapability>> = 
   xray: 'xray',
   sectionPlane: 'sectionPlane',
   sectionBox: 'sectionBox',
+  sectionX: 'sectionPlane',
+  sectionY: 'sectionPlane',
+  sectionZ: 'sectionPlane',
+  sectionPick: 'sectionPlane',
+  sectionSmallBox: 'sectionBox',
+  togglePlan: 'plan',
+  sectionSelection: 'sectionBox',
+  sectionModelBox: 'sectionBox',
   projection: 'camera',
   toggleMeasure: 'measure',
   toggleWalk: 'walk',
 };
+
+/** The plan has its own section and a fixed camera; these would break it. */
+const NOT_IN_PLAN = new Set<CommandId>([
+  'sectionPlane', 'sectionBox', 'sectionX', 'sectionY', 'sectionZ', 'sectionSelection', 'sectionModelBox',
+  'sectionPick', 'sectionSmallBox', 'sectionOff', 'projection', 'toggleWalk',
+]);
+
+/** Bounds of the whole model, along the building's axes. IFC elements carry no geometry in the app state, so the viewer is asked. */
+export function boundsOfModel(s: AppState, v: ViewerAdapter | null): Bounds {
+  const own = boundsOf(s.model.elements);
+  if (!isEmpty(own)) return own;
+  const shown = v?.getModelBounds(undefined, s.model.projectRotation);
+  return shown?.ok && !isEmpty(shown.value) ? shown.value : { min: [-10, -10, 0], max: [10, 10, 10] };
+}
+
+/** Bounds of some elements along axes turned by `rotation` degrees, or null when none of them has geometry. */
+export async function boundsOfIds(
+  ids: readonly string[],
+  s: AppState,
+  v: ViewerAdapter | null,
+  rotation?: number,
+): Promise<Bounds | null> {
+  const own = boundsOf(ids.flatMap((id) => s.byId.get(id) ?? []));
+  if (!isEmpty(own)) return own;
+  return (await v?.getBoundsOf?.(ids, rotation)) ?? null;
+}
 
 /**
  * Execute a viewer command. Shared by the toolbar and keyboard shortcuts so
@@ -47,7 +94,10 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
     dispatch({ type: 'notify', tone: 'warning', text: `“${cap}” is not supported by the ${v.id} viewer.` });
     return;
   }
+  if (s.plan && NOT_IN_PLAN.has(id)) return;
   const sel = s.selection;
+  // Sections run along the building, not along the axes of its file.
+  const turned = turnedBy(s.model.projectRotation);
   const needSelection = (verb: string) =>
     dispatch({ type: 'notify', tone: 'info', text: `Select one or more elements to ${verb}.` });
 
@@ -84,51 +134,68 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
         dispatch({ type: 'setSection', section: lastPlane });
         return;
       }
-      let b = boundsOf(s.model.elements);
-      if (isEmpty(b)) {
-        const vb = v?.getModelBounds();
-        if (vb?.ok) b = vb.value;
-      }
-      if (isEmpty(b)) {
-        b = { min: [-10, -10, 0], max: [10, 10, 10] };
-      }
-      dispatch({ type: 'setSection', section: defaultPlane('z', b, s.model?.storeys) });
+      const b = boundsOfModel(s, v);
+      dispatch({ type: 'setSection', section: { ...defaultPlane('z', b, s.model?.storeys), ...turned } });
       return;
     }
     case 'sectionBox': {
       if (s.section?.kind === 'box') return dispatch({ type: 'setSection', section: null });
-      if (sel.length) {
-        const els = sel.map((id) => s.byId.get(id)!).filter(Boolean);
-        let b = boundsOf(els);
-        if (isEmpty(b)) {
-          const vb = v?.getModelBounds();
-          if (vb?.ok) b = vb.value;
-        }
-        if (isEmpty(b)) {
-          b = { min: [-10, -10, 0], max: [10, 10, 10] };
-        }
-        const pb = pad(b, 0.6);
-        dispatch({ type: 'setSection', section: { kind: 'box', min: pb.min, max: pb.max } });
-        return;
-      }
+      if (sel.length) return runCommand('sectionSelection', s, dispatch, v);
       const modelKey = s.model.modelId || 'default';
       const lastBox = s.lastSectionBox?.[modelKey];
       if (lastBox) {
-        dispatch({ type: 'setSection', section: { kind: 'box', min: lastBox.min, max: lastBox.max } });
+        dispatch({ type: 'setSection', section: { kind: 'box', ...lastBox } });
         return;
       }
-      let b = boundsOf(s.model.elements);
-      if (isEmpty(b)) {
-        const vb = v?.getModelBounds();
-        if (vb?.ok) b = vb.value;
-      }
-      if (isEmpty(b)) {
-        b = { min: [-10, -10, 0], max: [10, 10, 10] };
-      }
+      const b = boundsOfModel(s, v);
       const pb = pad(b, 0.01);
-      dispatch({ type: 'setSection', section: { kind: 'box', min: pb.min, max: pb.max } });
+      dispatch({ type: 'setSection', section: { kind: 'box', ...pb, ...turned } });
       return;
     }
+    case 'sectionX':
+    case 'sectionY':
+    case 'sectionZ': {
+      const axis = id === 'sectionX' ? 'x' : id === 'sectionY' ? 'y' : 'z';
+      dispatch({ type: 'setSection', section: { ...defaultPlane(axis, boundsOfModel(s, v), s.model.storeys), ...turned } });
+      return;
+    }
+    case 'sectionSelection':
+      if (!sel.length) return needSelection('section');
+      void boundsOfIds(sel, s, v, turned.rotation).then((b) => {
+        if (b) dispatch({ type: 'setSection', section: { kind: 'box', ...pad(b, 0.6), ...turned } });
+      });
+      return;
+    case 'sectionModelBox':
+      dispatch({ type: 'setSection', section: { kind: 'box', ...pad(boundsOfModel(s, v), 0.01), ...turned } });
+      return;
+    case 'sectionPick':
+      dispatch({ type: 'setSectionPickMode', on: true });
+      return;
+    case 'sectionSmallBox':
+      dispatch({ type: 'setSectionPickMode', on: !(s.sectionPickMode && s.sectionPickKind === 'box'), kind: 'box' });
+      return;
+    case 'togglePlan': {
+      if (!s.plan) {
+        const camera = v?.getCamera();
+        if (s.walkMode) runCommand('toggleWalk', s, dispatch, v);
+        dispatch({ type: 'enterPlan', bounds: boundsOfModel(s, v), camera: camera?.ok ? camera.value : null });
+        return;
+      }
+      const { camera } = s.plan.previous;
+      dispatch({ type: 'exitPlan' });
+      v?.setPlanMode?.(false);
+      if (camera) v?.setCamera(camera);
+      return;
+    }
+    case 'sectionOff':
+      dispatch({ type: 'setSection', section: null });
+      return;
+    case 'saveView':
+      void captureSavedView(s, v).then((view) => {
+        dispatch({ type: 'addSavedView', view });
+        dispatch({ type: 'notify', tone: 'info', text: translate('savedViews.saved', { name: view.name }, currentLocale()) });
+      });
+      return;
     case 'projection':
       dispatch({ type: 'setProjection', projection: s.projection === 'perspective' ? 'orthographic' : 'perspective' });
       return;

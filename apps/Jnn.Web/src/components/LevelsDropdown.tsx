@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Check, Layers } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { useTranslation } from '../i18n';
-import { boundsOf, isEmpty } from '../domain/bounds';
+import { boundsOfModel } from '../lib/commands';
 import { boxForStorey } from '../viewer/sectionMath';
-import type { Storey } from '../domain/model';
+import { turnedBy } from '../viewer/turnedBounds';
+import { storeyZ, type Storey } from '../domain/model';
+import type { SectionSpec } from '../viewer/ViewerAdapter';
 import { cn } from '../lib/cn';
 
 export function LevelsDropdown() {
@@ -50,19 +52,18 @@ export function LevelsDropdown() {
       .filter((e) => (s.name && e.storey === s.name) || e.storey === s.id)
       .map((e) => e.id);
 
+    let section: SectionSpec | undefined;
     if (viewer) {
       viewer.isolate(ids);
       viewer.setXray(ghostOthers);
       if (applySection) {
-        const idx = storeys.findIndex((st) => st.id === s.id);
-        const b = boundsOf(state.model.elements);
-        if (!isEmpty(b)) {
-          const box = boxForStorey(storeys, idx, b, b);
-          viewer.setSection({ kind: 'box', min: box.min, max: box.max });
-        }
+        const b = boundsOfModel(state, viewer);
+        const idx = [...storeys].sort((x, y) => storeyZ(x) - storeyZ(y)).findIndex((st) => st.id === s.id);
+        section = { kind: 'box', ...boxForStorey(storeys, idx, b, b), ...turnedBy(state.model.projectRotation) };
+        viewer.setSection(section);
       }
     }
-    dispatch({ type: 'selectStorey', storeyId: s.id, ghostOthers, applySection });
+    dispatch({ type: 'selectStorey', storeyId: s.id, ghostOthers, applySection, section });
     setOpen(false);
   };
 
@@ -79,9 +80,10 @@ export function LevelsDropdown() {
             : 'text-muted hover:bg-surface-3 hover:text-ink',
         )}
         title={t('toolbar.levels')}
+        aria-label={`${t('toolbar.levels')}: ${activeStorey ? activeStorey.name : t('levels.all')}`}
       >
         <Layers size={15} />
-        <span className="max-w-[100px] truncate">{activeStorey ? activeStorey.name : t('levels.all')}</span>
+        {activeStorey && <span className="max-w-[100px] truncate">{activeStorey.name}</span>}
         <ChevronDown size={13} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
 
@@ -125,7 +127,7 @@ export function LevelsDropdown() {
                 >
                   <span className="truncate">{s.name}</span>
                   <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-muted tabular">{s.elevation}m</span>
+                    <span className="text-[10px] text-muted tabular">{s.elevation.toFixed(2)} m</span>
                     {isSelected && <Check size={13} />}
                   </div>
                 </button>

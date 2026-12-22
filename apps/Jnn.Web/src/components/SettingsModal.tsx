@@ -129,6 +129,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   className="w-full rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
                   data-testid="nav-preset-select"
                 >
+                  <option value="autodesk">{t('settings.autodeskOptionDesc')}</option>
                   <option value="standard">{t('settings.standardOptionDesc')}</option>
                   <option value="revit">{t('settings.revitOptionDesc')}</option>
                   <option value="classic">{t('settings.classicOptionDesc')}</option>

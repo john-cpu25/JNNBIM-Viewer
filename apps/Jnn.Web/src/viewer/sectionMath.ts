@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { storeyZ } from '../domain/model';
 import type { Bounds, SectionAxis, Vec3 } from './ViewerAdapter';
 
 /**
@@ -77,22 +78,50 @@ export function planeFromHit(
   return { axis, offset, flipped };
 }
 
+type StoreyLike = { elevation: number; z?: number; name?: string };
+
+/** Lowest gap that counts as a real storey: buildings on one site often have levels 0.3 m apart. */
+const MIN_STOREY_HEIGHT = 1.8;
+
+/** Vertical range of a storey: from just below its floor to just below the next floor. */
+export function storeyRange(storeys: readonly StoreyLike[], storey: StoreyLike, topOfModel: number): [number, number] {
+  const z = storeyZ(storey);
+  const next = Math.min(...storeys.map(storeyZ).filter((other) => other >= z + MIN_STOREY_HEIGHT));
+  return [z - 0.05, Number.isFinite(next) ? next - 0.05 : Math.max(topOfModel, z) + 0.5];
+}
+
 export function boxForStorey(
-  storeys: { elevation: number; name?: string }[],
+  storeys: readonly StoreyLike[],
   index: number,
   current: { min: Vec3; max: Vec3 },
   bounds: Bounds,
 ): { min: Vec3; max: Vec3 } {
   if (storeys.length === 0 || index < 0 || index >= storeys.length) return current;
-  const sorted = [...storeys].sort((a, b) => a.elevation - b.elevation);
-  const curStorey = sorted[index]!;
-  const nextStorey = sorted[index + 1];
-
-  const zMin = curStorey.elevation - 0.05;
-  const zMax = nextStorey ? nextStorey.elevation - 0.05 : bounds.max[2] + 0.5;
+  const sorted = [...storeys].sort((a, b) => storeyZ(a) - storeyZ(b));
+  const [zMin, zMax] = storeyRange(sorted, sorted[index]!, bounds.max[2]);
 
   return {
     min: [current.min[0], current.min[1], zMin],
     max: [current.max[0], current.max[1], zMax],
+  };
+}
+
+/** Cube of `size` metres around a point. */
+export function cubeAround(center: Vec3, size: number): { min: Vec3; max: Vec3 } {
+  const half = size / 2;
+  return {
+    min: [center[0] - half, center[1] - half, center[2] - half],
+    max: [center[0] + half, center[1] + half, center[2] + half],
+  };
+}
+
+/** How far below the floor a plan still shows: slabs of one level often differ by a metre between buildings. */
+const PLAN_DEPTH = 1.5;
+
+/** Section box of a plan: the whole footprint, from just below `floorZ` to the cut above it. */
+export function planBox(floorZ: number, cutHeight: number, bounds: Bounds): { min: Vec3; max: Vec3 } {
+  return {
+    min: [bounds.min[0] - 1, bounds.min[1] - 1, floorZ - PLAN_DEPTH],
+    max: [bounds.max[0] + 1, bounds.max[1] + 1, floorZ + cutHeight],
   };
 }

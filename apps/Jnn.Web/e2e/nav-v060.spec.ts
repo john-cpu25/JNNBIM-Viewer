@@ -157,6 +157,12 @@ test.describe('v0.6.0 Tự xoay', () => {
 
 test.describe('v0.6.0 Chuột preset Tiêu chuẩn (tự xoay tắt)', () => {
   test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        'jnn-nav-settings',
+        JSON.stringify({ preset: 'standard', rotateSpeed: 0.4, zoomSpeed: 1, orbitAroundCursor: true, orbitAroundSelection: true, showPivot: true, version: 3 }),
+      ),
+    );
     await page.goto('/?debug=1');
     await loadArch(page);
     await expect(page.getByTestId('auto-rotate-btn')).toHaveText('Xoay');
@@ -237,7 +243,7 @@ test.describe('v0.6.0 Chuột preset Tiêu chuẩn (tự xoay tắt)', () => {
 });
 
 test.describe('v0.6.0 Chuyển đổi cài đặt cũ', () => {
-  test('preset revit đã lưu từ bản cũ (không có version) → standard; chọn lại Revit thì giữ', async ({ page }) => {
+  test('preset revit đã lưu từ bản cũ (không có version) → autodesk; chọn lại Revit thì giữ', async ({ page }) => {
     await page.addInitScript(() => {
       if (!sessionStorage.getItem('seeded')) {
         sessionStorage.setItem('seeded', '1');
@@ -257,11 +263,11 @@ test.describe('v0.6.0 Chuyển đổi cài đặt cũ', () => {
     await page.goto('/?debug=1');
     await expect(page.getByTestId('viewer-host')).toHaveAttribute('data-status', 'ready', { timeout: 20_000 });
     const nav = await page.evaluate(() => (window.__jnn!.getState() as any).navigation);
-    expect(nav.preset).toBe('standard');
+    expect(nav.preset).toBe('autodesk');
     expect(nav.rotateSpeed).toBe(0.7);
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('jnn-nav-settings') || '{}'));
-    expect(saved.version).toBe(2);
-    expect(saved.preset).toBe('standard');
+    expect(saved.version).toBe(3);
+    expect(saved.preset).toBe('autodesk');
 
     // Người dùng chọn lại Revit → sau khi tải lại vẫn là Revit
     await page.getByTestId('settings-btn').click();

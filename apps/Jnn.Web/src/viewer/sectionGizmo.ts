@@ -59,6 +59,12 @@ export class SectionGizmo {
     this.group.visible = v;
   }
 
+  /** Turns the handles with the axes of the section. */
+  setRotation(degrees: number): void {
+    this.group.rotation.y = THREE.MathUtils.degToRad(degrees);
+    this.group.updateMatrixWorld(true);
+  }
+
   private createHandleMesh(baseColor: number, isDouble = false): {
     group: THREE.Group;
     materials: THREE.MeshBasicMaterial[];
@@ -237,7 +243,7 @@ export class SectionGizmo {
 
     for (const h of this.handles.values()) {
       if (h.group.visible) {
-        const dist = camera.position.distanceTo(h.group.position);
+        const dist = camera.position.distanceTo(h.group.getWorldPosition(new THREE.Vector3()));
         const wupp = worldUnitsPerPixel(camera, dist, viewportHeightPx);
         const s = Math.max(1e-4, wupp * 28);
         h.group.scale.set(s, s, s);

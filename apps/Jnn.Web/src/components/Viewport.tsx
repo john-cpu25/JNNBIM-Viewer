@@ -4,7 +4,8 @@ import type { JnnModel } from '../domain/model';
 import { ThreeViewerAdapter } from '../viewer/ThreeViewerAdapter';
 import { ThatOpenViewerAdapter } from '../viewer/ThatOpenViewerAdapter';
 import type { AdapterResult, Vec3, ViewerAdapter } from '../viewer/ViewerAdapter';
-import { planeFromHit } from '../viewer/sectionMath';
+import { cubeAround, planeFromHit } from '../viewer/sectionMath';
+import { toTurned, turnedBy } from '../viewer/turnedBounds';
 import { useApp } from '../state/AppContext';
 import { Toolbar } from './Toolbar';
 import { ViewCube } from './ViewCube';
@@ -12,6 +13,8 @@ import { SectionPanel } from './SectionPanel';
 import { MeasurePanel } from './MeasurePanel';
 import { FpsOverlay } from './FpsOverlay';
 import { loadIfcFile } from '../lib/ifcLoaderHelper';
+import { ViewerContextMenu } from './ViewerContextMenu';
+import { PlanBar } from './PlanBar';
 import { cn } from '../lib/cn';
 import { useTranslation } from '../i18n';
 
@@ -90,16 +93,28 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
 
     const offPick = adapter.on('pick', ({ result, additive }) => {
       if (stateRef.current.sectionPickMode) {
-        if (result) {
+        const rotation = stateRef.current.model.projectRotation ?? 0;
+        if (result && stateRef.current.sectionPickKind === 'box') {
+          const at = toTurned(result.point, rotation);
+          const section = { kind: 'box' as const, ...cubeAround(at, stateRef.current.smallBoxSize), ...turnedBy(rotation) };
+          dispatch({ type: 'setSection', section });
+          // Go to the box: in a large building it would be a speck otherwise.
+          adapter.setSection(section);
+          adapter.fitToView();
+        } else if (result) {
           const camRes = adapter.getCamera();
           const cam = camRes.ok ? camRes.value : null;
           const viewDir: Vec3 = cam
             ? [cam.target[0] - cam.position[0], cam.target[1] - cam.position[1], cam.target[2] - cam.position[2]]
             : [0, 0, -1];
-          const planeSpec = planeFromHit(result.point, result.normal ?? null, viewDir);
+          const planeSpec = planeFromHit(
+            toTurned(result.point, rotation),
+            result.normal ? toTurned(result.normal, rotation) : null,
+            toTurned(viewDir, rotation),
+          );
           dispatch({
             type: 'setSection',
-            section: { kind: 'plane', ...planeSpec },
+            section: { kind: 'plane', ...planeSpec, ...turnedBy(rotation) },
           });
         }
         dispatch({ type: 'setSectionPickMode', on: false });
@@ -124,6 +139,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
         }
       }
     });
+    const offProjection = adapter.on('projectionChange', ({ projection }) => dispatch({ type: 'setProjection', projection }));
     const offMeasure = adapter.on('measureChange', ({ items }) => {
       dispatch({ type: 'setMeasurements', items });
     });
@@ -152,6 +168,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
       offHover();
       offBoxSelect();
       offMeasure();
+      offProjection();
       onViewer(null);
       adapter.dispose();
       if (window.__jnn?.viewer === adapter) delete window.__jnn;
@@ -178,7 +195,11 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     report(viewer.isolate([...state.visibility.isolated]));
   }, [viewer, state.visibility]);
   useEffect(() => report(viewer?.setSection(state.section)), [viewer, state.section]);
-  useEffect(() => report(viewer?.setSectionFrameVisible?.(state.sectionFrameVisible)), [viewer, state.sectionFrameVisible]);
+  const inPlan = state.plan !== null;
+  useEffect(
+    () => report(viewer?.setSectionFrameVisible?.(state.sectionFrameVisible && !inPlan)),
+    [viewer, state.sectionFrameVisible, inPlan],
+  );
   useEffect(() => {
     if (!viewer) return;
     return viewer.on('sectionEdit', (ev) => {
@@ -200,6 +221,9 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
   useEffect(() => report(viewer?.setXray(state.xray)), [viewer, state.xray]);
   useEffect(() => report(viewer?.setGridVisible?.(state.gridVisible)), [viewer, state.gridVisible]);
   useEffect(() => report(viewer?.setProjection(state.projection)), [viewer, state.projection]);
+  // After the section effect: the plan is framed to what the section leaves visible.
+  const planRotation = state.plan?.north === 'project' ? (state.model.projectRotation ?? 0) : 0;
+  useEffect(() => report(viewer?.setPlanMode?.(inPlan, planRotation)), [viewer, inPlan, planRotation]);
   useEffect(() => {
     viewer?.setNavigationSettings?.(state.navigation);
   }, [viewer, state.navigation]);
@@ -236,7 +260,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
       dispatch({
         type: 'notify',
         tone: 'info',
-        text: t('viewport.pickFaceHint'),
+        text: t(state.sectionPickKind === 'box' ? 'section.smallHint' : 'viewport.pickFaceHint'),
       });
       if (hostRef.current) {
         hostRef.current.style.cursor = 'crosshair';
@@ -244,7 +268,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     } else if (hostRef.current) {
       hostRef.current.style.cursor = '';
     }
-  }, [state.sectionPickMode, dispatch, t]);
+  }, [state.sectionPickMode, state.sectionPickKind, dispatch, t]);
 
   // Drag and drop handler
   const handleDragOver = (e: React.DragEvent) => {
@@ -340,8 +364,9 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
 
       {status === 'ready' && (
         <>
-          {!compact && !isNarrow && <ViewCube />}
-          {!showEmptyState && viewer?.capabilities.has('autoRotate') && (
+          {!compact && !isNarrow && !inPlan && <ViewCube />}
+          {inPlan && <PlanBar />}
+          {!showEmptyState && !inPlan && viewer?.capabilities.has('autoRotate') && (
             <button
               type="button"
               data-testid="auto-rotate-btn"
@@ -350,7 +375,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
               onClick={() => dispatch({ type: 'setAutoRotate', on: !state.autoRotate })}
               className={cn(
                 'absolute right-3 z-20 flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-medium shadow-float backdrop-blur transition-colors',
-                !compact && !isNarrow ? 'top-[136px]' : 'top-3',
+                !compact && !isNarrow ? 'top-[162px]' : 'top-3',
                 state.autoRotate
                   ? 'border-accent/40 bg-accent/15 text-accent hover:bg-accent/25'
                   : 'border-line bg-surface/95 text-ink hover:bg-surface-2',
@@ -360,7 +385,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
               <span>{state.autoRotate ? t('viewport.autoRotateStop') : t('viewport.autoRotateStart')}</span>
             </button>
           )}
-          {state.section && <SectionPanel compact={compact} />}
+          {state.section && !inPlan && <SectionPanel compact={compact} />}
           {state.measurePanelOpen && <MeasurePanel compact={compact} />}
           {state.walkMode && (
             <div
@@ -408,6 +433,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
             </div>
           )}
           <Toolbar compact={compact} />
+          <ViewerContextMenu />
 
           {/* Mouse navigation help popover */}
           <div className="absolute right-3 bottom-3 z-20">
@@ -419,7 +445,9 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
                 <div className="mb-2 flex items-center justify-between border-b border-line pb-1.5 font-semibold text-ink">
                   <span>{t('nav.helpTitle')}</span>
                   <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent font-medium">
-                    {state.navigation.preset === 'standard'
+                    {state.navigation.preset === 'autodesk'
+                      ? t('nav.presetAutodesk')
+                      : state.navigation.preset === 'standard'
                       ? t('nav.presetStandard')
                       : state.navigation.preset === 'revit'
                         ? t('nav.presetRevit')
@@ -430,7 +458,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
                   <div className="flex justify-between">
                     <span className="text-ink font-medium">{t('nav.orbit')}</span>
                     <span>
-                      {state.navigation.preset === 'standard'
+                      {state.navigation.preset === 'standard' || state.navigation.preset === 'autodesk'
                         ? t('nav.standardOrbitDesc')
                         : state.navigation.preset === 'revit'
                           ? t('nav.revitOrbitDesc')
@@ -444,17 +472,19 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
                   <div className="flex justify-between">
                     <span className="text-ink font-medium">{t('nav.zoom')}</span>
                     <span>
-                      {state.navigation.preset === 'standard' ? t('nav.standardZoomDesc') : t('nav.zoomDesc')}
+                      {state.navigation.preset === 'standard'
+                        ? t('nav.standardZoomDesc')
+                        : state.navigation.preset === 'autodesk'
+                          ? t('nav.autodeskZoomDesc')
+                          : t('nav.zoomDesc')}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-ink font-medium">{t('nav.boxSelect')}</span>
                     <span>
-                      {state.navigation.preset === 'classic'
-                        ? t('nav.standardBoxSelectDesc')
-                        : state.navigation.preset === 'standard'
-                          ? t('nav.standardBoxSelectDesc')
-                          : t('nav.legacyBoxSelectDesc')}
+                      {state.navigation.preset === 'revit'
+                        ? t('nav.legacyBoxSelectDesc')
+                        : t('nav.standardBoxSelectDesc')}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -467,7 +497,11 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
                   </div>
                 </div>
                 <div className="mt-2 pt-1.5 border-t border-line/60 text-[10px] text-muted leading-tight">
-                  {state.navigation.preset === 'standard' ? t('nav.standardPivotNote') : t('nav.pivotNote')}
+                  {state.navigation.preset === 'standard'
+                    ? t('nav.standardPivotNote')
+                    : state.navigation.preset === 'autodesk'
+                      ? t('nav.autodeskPivotNote')
+                      : t('nav.pivotNote')}
                 </div>
                 <div className="mt-2 pt-1.5 border-t border-line flex justify-end">
                   <button
@@ -514,7 +548,10 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
             />
           )}
           {hovered && !compact && (
-            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-surface/90 px-2.5 py-1 text-xs text-muted shadow-float backdrop-blur">
+            <div className={cn(
+                'pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-md bg-surface/90 px-2.5 py-1 text-xs text-muted shadow-float backdrop-blur',
+                inPlan ? 'top-14' : 'top-3',
+              )}>
               <span className="text-ink">{hovered.category}</span> · {hovered.name}
             </div>
           )}

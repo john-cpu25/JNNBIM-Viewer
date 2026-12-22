@@ -115,7 +115,7 @@ describe('reducer', () => {
 
   it('manages navigation settings and settings modal in store', () => {
     let s = init();
-    expect(s.navigation.preset).toBe('standard');
+    expect(s.navigation.preset).toBe('autodesk');
     expect(s.navigation.rotateSpeed).toBe(0.4);
     expect(s.settingsOpen).toBe(false);
 
@@ -127,7 +127,7 @@ describe('reducer', () => {
     expect(s.settingsOpen).toBe(true);
 
     s = reducer(s, { type: 'resetNavigation' });
-    expect(s.navigation.preset).toBe('standard');
+    expect(s.navigation.preset).toBe('autodesk');
     expect(s.navigation.rotateSpeed).toBe(0.4);
 
     // Preserved on setModel

@@ -186,6 +186,17 @@ describe('ThatOpenViewerAdapter unit & performance', () => {
     const badBox = adapter.setSection({ kind: 'box', min: [1, 0, 0], max: [0, 1, 1] });
     expect(badBox.ok).toBe(false);
 
+    // Turned 90 degrees: the section's X runs along the file's Y, its Y along the file's -X.
+    adapter.setSection({ kind: 'box', min: [0, -5, 0], max: [6, 0, 3], rotation: 90 });
+    expect(adapter.isPointClipped([4, 5.5, 1])).toBe(false);
+    expect(adapter.isPointClipped([5.5, 4, 1])).toBe(true);
+    // Same numbers along the file's axes is another section.
+    adapter.setSection({ kind: 'box', min: [0, -5, 0], max: [6, 0, 3] });
+    expect(adapter.isPointClipped([4, 5.5, 1])).toBe(true);
+    adapter.setSection({ kind: 'plane', axis: 'x', offset: 2, flipped: false, rotation: 30 });
+    expect(adapter.isPointClipped([Math.cos(Math.PI / 6) * 1.9, Math.sin(Math.PI / 6) * 1.9, 0])).toBe(false);
+    expect(adapter.isPointClipped([Math.cos(Math.PI / 6) * 2.1, Math.sin(Math.PI / 6) * 2.1, 0])).toBe(true);
+
     // Remove section
     adapter.setSection(null);
     expect(adapter.debugState().clipPlaneCount).toBe(0);
@@ -240,6 +251,7 @@ describe('ThatOpenViewerAdapter unit & performance', () => {
 
   it('anchors pivot at cursor using hover cache or plane fallback', () => {
     const adapter = new ThatOpenViewerAdapter();
+    (adapter as any).nav.preset = 'revit';
     const fakeControls = {
       setOrbitPoint: () => {},
       getTarget: (v: any) => v.set(0, 0, 0),
@@ -474,7 +486,7 @@ describe('ThatOpenViewerAdapter unit & performance', () => {
     const setOrbitPoint = vi.fn();
     (adapter as any).world = { camera: { controls: { setOrbitPoint } } };
     (adapter as any).selectionCenter = { x: 1, y: 2, z: 3 };
-    expect((adapter as any).nav.preset).toBe('standard');
+    (adapter as any).nav.preset = 'standard';
     adapter.anchorPivotAt(10, 10);
     adapter.beginOrbit();
     expect(setOrbitPoint).not.toHaveBeenCalled();

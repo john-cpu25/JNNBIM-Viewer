@@ -101,7 +101,7 @@ describe('ThreeViewerAdapter (no WebGL)', () => {
 
   it('switches projection and keeps camera state in model coordinates', async () => {
     const { v } = await setup();
-    v.setViewPreset('top', false);
+    v.setViewPreset('top', { animate: false });
     const cam = v.getCamera();
     expect(cam.ok).toBe(true);
     if (cam.ok) expect(cam.value.position[2]).toBeGreaterThan(cam.value.target[2]); // looking down

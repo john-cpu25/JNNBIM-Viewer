@@ -11,7 +11,11 @@ import {
   Clock,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
-import { BUILTIN_RULES } from '../rules/builtinRules';
+import { BUILTIN_RULES, hasRequiredProperties, isNonPhysicalElement } from '../rules/builtinRules';
+import { findDuplicateElements } from '../rules/duplicates';
+import { elementBounds, isEmpty } from '../domain/bounds';
+import type { PropertySet } from '../domain/model';
+import type { ClashResult } from '../clash/narrowphase';
 import { runRuleCheck } from '../rules/engine';
 import type { RuleCheckResult, RuleViolation, RuleSeverity, RuleDefinition } from '../rules/types';
 import { exportRuleReportHTML } from '../rules/ruleExport';
@@ -69,11 +73,33 @@ export function RulePanel() {
       const elements = Array.from(state.byId.values());
       const enabledRules = BUILTIN_RULES.filter((r) => selectedRuleIds.has(r.id));
 
+      const physical = elements.filter((el) => !isNonPhysicalElement(el));
+
+      // IFC elements load their property sets lazily, so fetch the ones R-PROP-01 reads.
+      let propertySets = new Map<string, PropertySet[]>();
+      if (selectedRuleIds.has('R-PROP-01') && viewer?.getPropertySets) {
+        const ids = elements.filter((el) => el.properties.length === 0 && hasRequiredProperties(el)).map((el) => el.id);
+        propertySets = await viewer.getPropertySets(ids);
+      }
+
+      let duplicates: ClashResult[] = [];
+      if (selectedRuleIds.has('R-DUP-01')) {
+        const boxes = viewer?.getElementBoxes
+          ? await viewer.getElementBoxes(physical.map((el) => el.id))
+          : new Map(physical.map((el) => [el.id, elementBounds(el)] as const).filter(([, b]) => !isEmpty(b)));
+        const loadGeometry = viewer?.extractElementGeometries?.bind(viewer);
+        duplicates = (await findDuplicateElements(physical, boxes, loadGeometry)).map((d) => ({
+          ...d,
+          aName: state.byId.get(String(d.aId))?.name,
+          bName: state.byId.get(String(d.bId))?.name,
+        }));
+      }
+
       const ctx = {
         models: [state.model],
         elements,
-        getProperties: async (id: string) => state.byId.get(id)?.properties ?? [],
-        clashResults: [],
+        getProperties: async (id: string) => propertySets.get(id) ?? state.byId.get(id)?.properties ?? [],
+        clashResults: duplicates,
       };
 
       const res = await runRuleCheck(enabledRules, ctx, (pct) => {

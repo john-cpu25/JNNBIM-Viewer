@@ -10,6 +10,7 @@ import { createBufferGeometry, createMeshBVH } from './geometry';
 
 export interface SerializedElementPayload {
   id: string | number;
+  modelId?: string;
   guid?: string;
   ifcClass?: string;
   positions: ArrayBuffer;
@@ -49,6 +50,7 @@ export function loadElementsIntoWorker(payloads: SerializedElementPayload[]): nu
 
     workerElementsMap.set(p.id, {
       id: p.id,
+      modelId: p.modelId,
       guid: p.guid,
       ifcClass: p.ifcClass,
       box,

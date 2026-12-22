@@ -324,28 +324,34 @@ export function ClashPanel() {
       const client = new ClashWorkerClient();
       workerClientRef.current = client;
 
-      // Extract geometry from viewer if available or create fallback from element models
-      let serializedElements: SerializedElementPayload[] = [];
-      if (viewer && 'extractElementGeometries' in viewer) {
-        try {
-          serializedElements = await (viewer as any).extractElementGeometries();
-        } catch {
-          serializedElements = [];
-        }
-      }
+      // Filter IDs into group A and group B based on criteria
+      const matchCriteria = (
+        el: (typeof state.model.elements)[0],
+        criteria: { modelId?: string; ifcClass?: string },
+      ) => {
+        if (criteria.modelId && el.modelId && el.modelId !== criteria.modelId) return false;
+        return matchClassCriteria(el.category, criteria.ifcClass);
+      };
 
-      // If no meshes extracted from viewer, produce elements from state.model with real AABBs
-      if (serializedElements.length === 0) {
-        serializedElements = state.model.elements.map((el) => {
+      const idsA = state.model.elements.filter((e) => matchCriteria(e, activeTest.selectionA)).map((e) => e.id);
+      const idsB = state.model.elements.filter((e) => matchCriteria(e, activeTest.selectionB)).map((e) => e.id);
+
+      const usedIds = new Set([...idsA, ...idsB]);
+      let serializedElements: SerializedElementPayload[];
+      if (viewer?.extractElementGeometries) {
+        serializedElements = await viewer.extractElementGeometries([...usedIds]);
+      } else {
+        // Viewers without mesh access (sample model): use the boxes stored on the elements.
+        serializedElements = state.model.elements.flatMap((el) => {
           const eb = elementBounds(el);
-          const min = isEmpty(eb) ? [-0.5, -0.5, 0] : eb.min;
-          const max = isEmpty(eb) ? [0.5, 0.5, 0.5] : eb.max;
-          const x0 = min[0] ?? -0.5;
-          const y0 = min[1] ?? -0.5;
-          const z0 = min[2] ?? 0;
-          const x1 = max[0] ?? 0.5;
-          const y1 = max[1] ?? 0.5;
-          const z1 = max[2] ?? 0.5;
+          if (!usedIds.has(el.id) || isEmpty(eb)) return [];
+          const { min, max } = eb;
+          const x0 = min[0];
+          const y0 = min[1];
+          const z0 = min[2];
+          const x1 = max[0];
+          const y1 = max[1];
+          const z1 = max[2];
           const pos = new Float32Array([
             x0, y0, z0,  x1, y0, z0,  x1, y1, z0,  x0, y1, z0, // 0..3 bottom
             x0, y0, z1,  x1, y0, z1,  x1, y1, z1,  x0, y1, z1, // 4..7 top
@@ -358,34 +364,20 @@ export function ClashPanel() {
             2, 6, 3,  3, 6, 7, // back
             3, 7, 0,  0, 7, 4, // left
           ]);
-          return {
+          return [{
             id: el.id,
+            modelId: el.modelId,
             guid: el.globalId || el.id,
             ifcClass: el.category,
-            positions: pos.buffer.slice(0) as ArrayBuffer,
-            indices: ind.buffer.slice(0) as ArrayBuffer,
-            box: {
-              min: [x0, y0, z0] as [number, number, number],
-              max: [x1, y1, z1] as [number, number, number],
-            },
-          };
+            positions: pos.buffer as ArrayBuffer,
+            indices: ind.buffer as ArrayBuffer,
+            box: { min, max },
+          }];
         });
       }
 
       // Load elements into worker
       await client.loadElements(serializedElements);
-
-      // Filter IDs into group A and group B based on criteria
-      const matchCriteria = (
-        el: (typeof state.model.elements)[0],
-        criteria: { modelId?: string; ifcClass?: string },
-      ) => {
-        if (criteria.modelId && el.modelId && el.modelId !== criteria.modelId) return false;
-        return matchClassCriteria(el.category, criteria.ifcClass);
-      };
-
-      const idsA = state.model.elements.filter((e) => matchCriteria(e, activeTest.selectionA)).map((e) => e.id);
-      const idsB = state.model.elements.filter((e) => matchCriteria(e, activeTest.selectionB)).map((e) => e.id);
 
       const summary = await client.runTest(
         {

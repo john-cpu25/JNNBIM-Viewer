@@ -1,4 +1,7 @@
 import {
+  BookmarkPlus,
+  Crop,
+  Map as MapIcon,
   Box,
   Camera,
   Crosshair,
@@ -19,6 +22,7 @@ import { useApp } from '../state/AppContext';
 import { runCommand, type CommandId } from '../lib/commands';
 import { Divider, IconButton } from './ui';
 import { LevelsDropdown } from './LevelsDropdown';
+import { SectionMenu } from './SectionMenu';
 import { cn } from '../lib/cn';
 import { useTranslation } from '../i18n';
 
@@ -26,6 +30,7 @@ export function Toolbar({ compact }: { compact: boolean }) {
   const { state, dispatch, viewer } = useApp();
   const { t } = useTranslation();
   const run = (id: CommandId) => runCommand(id, state, dispatch, viewer);
+  const inPlan = state.plan !== null;
   const hasSel = state.selection.length > 0;
   const anyHidden = state.visibility.hidden.size > 0 || state.visibility.isolated.size > 0;
 
@@ -35,7 +40,7 @@ export function Toolbar({ compact }: { compact: boolean }) {
       aria-label="Viewer tools"
       data-testid="viewer-toolbar"
       className={cn(
-        'absolute left-1/2 z-30 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-0.5 overflow-visible rounded-lg border border-line bg-surface/95 p-1 shadow-float backdrop-blur',
+        'absolute left-1/2 z-30 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-wrap items-center justify-center overflow-visible rounded-lg border border-line bg-surface/95 p-1 shadow-float backdrop-blur',
         compact ? 'bottom-2' : 'bottom-4',
       )}
     >
@@ -68,18 +73,28 @@ export function Toolbar({ compact }: { compact: boolean }) {
         icon={Scissors}
         label={t('toolbar.sectionPlane')}
         shortcut="S"
-        disabled={!viewer?.capabilities.has('sectionPlane')}
-        active={state.section?.kind === 'plane'}
+        disabled={!viewer?.capabilities.has('sectionPlane') || inPlan}
+        active={!inPlan && state.section?.kind === 'plane'}
         onClick={() => run('sectionPlane')}
       />
       <IconButton
         icon={SquareDashed}
         label={t('toolbar.sectionBox')}
         shortcut="B"
-        disabled={!viewer?.capabilities.has('sectionBox')}
-        active={state.section?.kind === 'box'}
+        disabled={!viewer?.capabilities.has('sectionBox') || inPlan}
+        active={!inPlan && state.section?.kind === 'box'}
         onClick={() => run('sectionBox')}
       />
+      <IconButton
+        icon={Crop}
+        label={t('section.quickSmall')}
+        shortcut="C"
+        disabled={!viewer?.capabilities.has('sectionBox') || inPlan}
+        active={state.sectionPickMode && state.sectionPickKind === 'box'}
+        onClick={() => run('sectionSmallBox')}
+        data-testid="small-box-btn"
+      />
+      <SectionMenu />
       <IconButton
         icon={Ghost}
         label={t('toolbar.xray')}
@@ -92,6 +107,7 @@ export function Toolbar({ compact }: { compact: boolean }) {
         icon={state.projection === 'perspective' ? View : Box}
         label={t('toolbar.projection')}
         shortcut="P"
+        disabled={inPlan}
         active={state.projection === 'orthographic'}
         onClick={() => run('projection')}
       />
@@ -115,10 +131,18 @@ export function Toolbar({ compact }: { compact: boolean }) {
       <IconButton
         icon={Footprints}
         label={state.walkMode ? t('toolbar.walkExit') : t('toolbar.walk')}
-        disabled={!viewer?.capabilities.has('walk')}
+        disabled={!viewer?.capabilities.has('walk') || inPlan}
         active={state.walkMode}
         onClick={() => run('toggleWalk')}
         data-testid="toggle-walk-btn"
+      />
+      <IconButton
+        icon={BookmarkPlus}
+        label={t('savedViews.quickSave')}
+        shortcut="V"
+        disabled={!viewer || state.model.elements.length === 0}
+        onClick={() => run('saveView')}
+        data-testid="quick-save-view-btn"
       />
       <IconButton
         icon={Camera}
@@ -126,9 +150,18 @@ export function Toolbar({ compact }: { compact: boolean }) {
         onClick={() => run('screenshot')}
         data-testid="screenshot-btn"
       />
-      {state.model.storeys.length > 0 && (
+      <Divider vertical />
+      <IconButton
+        icon={MapIcon}
+        label={inPlan ? t('plan.exit') : t('plan.title')}
+        shortcut="T"
+        disabled={!viewer?.capabilities.has('plan') || state.model.elements.length === 0}
+        active={inPlan}
+        onClick={() => run('togglePlan')}
+        data-testid="toggle-plan-btn"
+      />
+      {state.model.storeys.length > 0 && !inPlan && (
         <>
-          <Divider vertical />
           <LevelsDropdown />
         </>
       )}

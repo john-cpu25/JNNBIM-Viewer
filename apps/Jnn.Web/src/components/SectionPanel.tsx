@@ -1,11 +1,13 @@
-import { ArrowLeftRight, Crosshair, Eye, EyeOff, X } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, ChevronUp, Crosshair, Eye, EyeOff, X } from 'lucide-react';
 import { useApp } from '../state/AppContext';
-import { defaultPlane } from '../state/store';
+import { defaultPlane, SMALL_BOX_SIZES } from '../state/store';
 import { boundsOf, isEmpty, pad } from '../domain/bounds';
 import type { Bounds, SectionAxis, SectionSpec, Vec3 } from '../viewer/ViewerAdapter';
 import { IconButton, Segmented } from './ui';
 import { useEffect, useMemo, useState } from 'react';
-import { boxForStorey } from '../viewer/sectionMath';
+import { storeyZ, type Storey } from '../domain/model';
+import { boundsOfIds } from '../lib/commands';
+import { boxForStorey, storeyRange } from '../viewer/sectionMath';
 import { RangePair } from './RangePair';
 import { useTranslation } from '../i18n';
 
@@ -20,23 +22,24 @@ export function SectionPanel({ compact = false }: { compact?: boolean }) {
   const { state, dispatch, viewer } = useApp();
   const { t } = useTranslation();
   const s = state.section!;
+  const [collapsed, setCollapsed] = useState(false);
 
   // Fallback priority: viewer.getModelBounds() -> selection bounds -> storeys -> +/-25m
   const bounds = useMemo(() => {
-    const vb = viewer?.getModelBounds?.();
+    const vb = viewer?.getModelBounds?.(undefined, s.rotation);
     if (vb && vb.ok && !isEmpty(vb.value)) {
       return vb.value;
     }
     const b = boundsOf(state.selection.length ? state.selection.map((id) => state.byId.get(id)!).filter(Boolean) : state.model.elements);
     if (!isEmpty(b)) return b;
     if (state.model.storeys.length > 0) {
-      const elevs = state.model.storeys.map((st) => st.elevation);
+      const elevs = state.model.storeys.map(storeyZ);
       const minZ = Math.min(...elevs);
       const maxZ = Math.max(...elevs) + 4.0;
       return { min: [-25, -25, minZ] as Vec3, max: [25, 25, maxZ] as Vec3 };
     }
     return { min: [-25, -25, -1] as Vec3, max: [25, 25, 20] as Vec3 };
-  }, [viewer, state.selection, state.byId, state.model]);
+  }, [viewer, state.selection, state.byId, state.model, s.rotation]);
 
   const close = () => dispatch({ type: 'setSection', section: null });
   const toggleFrame = () => dispatch({ type: 'setSectionFrameVisible', visible: !state.sectionFrameVisible });
@@ -44,9 +47,9 @@ export function SectionPanel({ compact = false }: { compact?: boolean }) {
   return (
     <div
       data-testid="section-panel"
-      className={`absolute left-2 z-20 w-[min(340px,calc(100%-16px))] ${
+      className={`absolute left-2 z-20 w-[min(300px,calc(100%-16px))] ${
         compact ? 'top-[66px]' : 'top-2'
-      } rounded-lg border border-line bg-surface/95 p-3 shadow-float backdrop-blur space-y-3`}
+      } rounded-lg border border-line bg-surface/95 px-3 py-2 shadow-float backdrop-blur space-y-2.5`}
     >
       <div className="flex items-center justify-between">
         <div className="text-xs font-semibold">{s.kind === 'plane' ? t('section.planeTitle') : t('section.boxTitle')}</div>
@@ -59,11 +62,19 @@ export function SectionPanel({ compact = false }: { compact?: boolean }) {
             onClick={toggleFrame}
             data-testid="section-frame-toggle"
           />
+          <IconButton
+            icon={collapsed ? ChevronDown : ChevronUp}
+            label={collapsed ? t('section.expandPanel') : t('section.collapsePanel')}
+            size="sm"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed(!collapsed)}
+            data-testid="section-panel-collapse"
+          />
           <IconButton icon={X} label={t('section.close')} size="sm" onClick={close} />
         </div>
       </div>
 
-      {s.kind === 'plane' ? (
+      {collapsed ? null : s.kind === 'plane' ? (
         <PlaneControls spec={s} bounds={bounds} />
       ) : (
         <BoxControls spec={s} bounds={bounds} />
@@ -114,7 +125,7 @@ function BoxControls({ spec, bounds }: { spec: Extract<SectionSpec, { kind: 'box
     }
     dispatch({
       type: 'setSection',
-      section: { kind: 'box', min: newMin, max: newMax },
+      section: { ...spec, min: newMin, max: newMax },
     });
   };
 
@@ -222,36 +233,36 @@ function BoxControls({ spec, bounds }: { spec: Extract<SectionSpec, { kind: 'box
     commitBox(nextMin, nextMax);
   };
 
-  const fitSelection = () => {
-    if (!state.selection.length) return;
-    const els = state.selection.map((id) => state.byId.get(id)!).filter(Boolean);
-    const b = boundsOf(els);
-    if (!isEmpty(b)) {
+  const fitSelection = async () => {
+    const b = await boundsOfIds(state.selection, state, viewer, spec.rotation);
+    if (b) {
       const pb = pad(b, 0.6);
-      dispatch({ type: 'setSection', section: { kind: 'box', min: pb.min, max: pb.max } });
+      dispatch({ type: 'setSection', section: { ...spec, ...pb } });
     }
   };
 
   const fitModel = () => {
     const pb = pad(bounds, 0.01);
-    dispatch({ type: 'setSection', section: { kind: 'box', min: pb.min, max: pb.max } });
+    dispatch({ type: 'setSection', section: { ...spec, ...pb } });
   };
 
   const resetBox = () => {
     if (state.initialSectionBox) {
       dispatch({
         type: 'setSection',
-        section: { kind: 'box', min: state.initialSectionBox.min, max: state.initialSectionBox.max },
+        section: { kind: 'box', ...state.initialSectionBox },
       });
     }
   };
 
   const selectStorey = (index: number) => {
     const next = boxForStorey(state.model.storeys, index, { min: spec.min, max: spec.max }, bounds);
-    dispatch({ type: 'setSection', section: { kind: 'box', min: next.min, max: next.max } });
+    dispatch({ type: 'setSection', section: { ...spec, ...next } });
   };
 
   const axes: Array<'x' | 'y' | 'z'> = ['x', 'y', 'z'];
+  const storeys = [...state.model.storeys].sort((a, b) => storeyZ(a) - storeyZ(b));
+  const isCube = (size: number) => axes.every((a) => Math.abs(spec.max[AXIS_INDEX[a]] - spec.min[AXIS_INDEX[a]] - size) < 0.01);
 
   return (
     <div className="space-y-3">
@@ -316,6 +327,36 @@ function BoxControls({ spec, bounds }: { spec: Extract<SectionSpec, { kind: 'box
         );
       })}
 
+      <div className="flex items-center gap-1 text-[11px]">
+        <span className="shrink-0 pr-1 text-muted">{t('section.smallBox')}</span>
+        {SMALL_BOX_SIZES.map((size) => (
+          <button
+            key={size}
+            type="button"
+            data-testid={`small-box-${size}`}
+            title={t('section.smallSize', { size })}
+            onClick={() => dispatch({ type: 'setSmallBoxSize', size })}
+            className={`rounded border px-1.5 py-0.5 ${
+              isCube(size) ? 'border-accent bg-accent-soft font-semibold text-accent' : 'border-line text-ink hover:border-line-strong'
+            }`}
+          >
+            {size}
+          </button>
+        ))}
+        <button
+          type="button"
+          data-testid="small-box-pick"
+          aria-pressed={state.sectionPickMode}
+          onClick={() => dispatch({ type: 'setSectionPickMode', on: !state.sectionPickMode, kind: 'box' })}
+          className={`ml-auto flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 ${
+            state.sectionPickMode ? 'border-accent bg-accent-soft text-accent' : 'border-line text-ink hover:border-line-strong'
+          }`}
+        >
+          <Crosshair size={12} />
+          {t('section.smallPick')}
+        </button>
+      </div>
+
       <div className="flex flex-wrap gap-1.5 pt-1 text-xs">
         <button
           type="button"
@@ -345,37 +386,15 @@ function BoxControls({ spec, bounds }: { spec: Extract<SectionSpec, { kind: 'box
         </button>
       </div>
 
-      {state.model.storeys.length > 0 && (
-        <div className="space-y-1 pt-1 border-t border-line/60">
-          <div className="text-[11px] text-muted">{t('section.byStorey')}</div>
-          <div className="flex flex-wrap gap-1">
-            {state.model.storeys.map((st) => {
-              const sorted = [...state.model.storeys].sort((a, b) => a.elevation - b.elevation);
-              const sIdx = sorted.findIndex((s) => s.id === st.id);
-              const zMin = st.elevation - 0.05;
-              const nextS = sorted[sIdx + 1];
-              const zMax = nextS ? nextS.elevation - 0.05 : bounds.max[2] + 0.5;
-              const isCurrent = Math.abs(spec.min[2] - zMin) < 0.1 && Math.abs(spec.max[2] - zMax) < 0.1;
-
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => selectStorey(sIdx)}
-                  className={`rounded border px-1.5 py-0.5 text-[11px] ${
-                    isCurrent
-                      ? 'border-accent bg-accent-soft text-accent font-semibold'
-                      : 'border-line text-muted hover:border-line-strong hover:text-ink'
-                  }`}
-                  title={t('section.cutStorey', { name: st.name })}
-                >
-                  {st.name.replace(' (Ground)', '')}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <StoreySelect
+        value={
+          storeys.find((st) => {
+            const [zMin, zMax] = storeyRange(storeys, st, bounds.max[2]);
+            return Math.abs(spec.min[2] - zMin) < 0.1 && Math.abs(spec.max[2] - zMax) < 0.1;
+          })?.id
+        }
+        onSelect={(st) => selectStorey(storeys.indexOf(st))}
+      />
     </div>
   );
 }
@@ -411,7 +430,7 @@ function PlaneControls({
   };
 
   const set = (patch: Partial<{ axis: SectionAxis; offset: number; flipped: boolean }>) =>
-    dispatch({ type: 'setSection', section: { kind: 'plane', axis, offset, flipped, ...patch } });
+    dispatch({ type: 'setSection', section: { ...spec, ...patch } });
 
   return (
     <div className="space-y-3">
@@ -419,7 +438,7 @@ function PlaneControls({
         <Segmented
           label="Section axis"
           value={axis}
-          onChange={(a) => dispatch({ type: 'setSection', section: { ...defaultPlane(a, b, state.model?.storeys), flipped } })}
+          onChange={(a) => dispatch({ type: 'setSection', section: { ...spec, ...defaultPlane(a, b, state.model?.storeys), flipped } })}
           options={[
             { value: 'x', label: 'X', title: t('section.cutAlongX') },
             { value: 'y', label: 'Y', title: t('section.cutAlongY') },
@@ -485,24 +504,40 @@ function PlaneControls({
         </button>
       </div>
 
-      {axis === 'z' && state.model.storeys.length > 0 && (
-        <div className="space-y-1 pt-1 border-t border-line/60">
-          <div className="text-[11px] text-muted">{t('section.byStorey')}</div>
-          <div className="flex flex-wrap gap-1">
-            {state.model.storeys.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => set({ offset: Math.round((st.elevation + 1.2) * 100) / 100, flipped: false })}
-                className="rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:border-line-strong hover:text-ink"
-                title={t('section.cutByStorey', { name: st.name })}
-              >
-                {st.name.replace(' (Ground)', '')}
-              </button>
-            ))}
-          </div>
-        </div>
+      {axis === 'z' && (
+        <StoreySelect
+          value={state.model.storeys.find((st) => Math.abs(storeyZ(st) + 1.2 - offset) < 0.01)?.id}
+          onSelect={(st) => set({ offset: Math.round((storeyZ(st) + 1.2) * 100) / 100, flipped: false })}
+        />
       )}
     </div>
+  );
+}
+
+/** One line whatever the number of storeys. */
+function StoreySelect({ value, onSelect }: { value: string | undefined; onSelect: (storey: Storey) => void }) {
+  const { state } = useApp();
+  const { t } = useTranslation();
+  const { storeys } = state.model;
+  if (storeys.length === 0) return null;
+  return (
+    <label className="flex items-center gap-2 border-t border-line/60 pt-2 text-[11px] text-muted">
+      <span className="shrink-0">{t('section.byStorey')}</span>
+      <select
+        data-testid="section-storey"
+        value={value ?? ''}
+        onChange={(e) => onSelect(storeys.find((s) => s.id === e.target.value)!)}
+        className="min-w-0 flex-1 rounded border border-line bg-surface px-1.5 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+      >
+        <option value="" disabled>
+          —
+        </option>
+        {storeys.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

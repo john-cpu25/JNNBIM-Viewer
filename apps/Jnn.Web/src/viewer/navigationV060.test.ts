@@ -20,10 +20,6 @@ import { AUTO_ROTATE_KEY, loadAutoRotate, saveAutoRotate } from '../lib/autoRota
 const A = CameraControls.ACTION;
 
 describe('v0.6.0 standard preset', () => {
-  it('is the default preset', () => {
-    expect(DEFAULT_NAV.preset).toBe('standard');
-  });
-
   it('maps LMB orbit, MMB/RMB pan, wheel dolly (zoom in ortho)', () => {
     expect(baseMapping('standard', false)).toEqual({ left: A.ROTATE, middle: A.TRUCK, right: A.TRUCK, wheel: A.DOLLY });
     expect(baseMapping('standard', true).wheel).toBe(A.ZOOM);
@@ -53,17 +49,20 @@ describe('v0.6.0 standard preset', () => {
   });
 });
 
-describe('nav settings migration v1 → v2', () => {
-  it('switches old saved revit preset to standard, keeps speeds', () => {
+describe('nav settings migration to v3', () => {
+  it('switches the old default presets to autodesk, keeps speeds', () => {
     const { settings, migrated } = migrateNavSettings({ ...DEFAULT_NAV, preset: 'revit', rotateSpeed: 0.8, zoomSpeed: 1.5 });
     expect(migrated).toBe(true);
-    expect(settings.preset).toBe('standard');
+    expect(settings.preset).toBe('autodesk');
+    expect(migrateNavSettings({ ...DEFAULT_NAV, preset: 'standard', version: 2 }).settings.preset).toBe('autodesk');
     expect(settings.rotateSpeed).toBe(0.8);
     expect(settings.zoomSpeed).toBe(1.5);
     expect((settings as any).version).toBeUndefined();
   });
 
-  it('keeps an explicit choice saved with version 2', () => {
+  it('keeps a preset the user chose', () => {
+    expect(migrateNavSettings({ ...DEFAULT_NAV, preset: 'classic', version: 2 }).settings.preset).toBe('classic');
+    expect(migrateNavSettings({ ...DEFAULT_NAV, preset: 'standard', version: 3 }).settings.preset).toBe('standard');
     const { settings, migrated } = migrateNavSettings({ ...DEFAULT_NAV, preset: 'revit', version: NAV_SETTINGS_VERSION });
     expect(migrated).toBe(false);
     expect(settings.preset).toBe('revit');
@@ -71,7 +70,7 @@ describe('nav settings migration v1 → v2', () => {
 
   it('falls back to default for garbage', () => {
     expect(migrateNavSettings(null).settings).toEqual(DEFAULT_NAV);
-    expect(migrateNavSettings({ preset: 'weird', version: 2 }).settings.preset).toBe('standard');
+    expect(migrateNavSettings({ preset: 'weird', version: 2 }).settings.preset).toBe('autodesk');
   });
 });
 
