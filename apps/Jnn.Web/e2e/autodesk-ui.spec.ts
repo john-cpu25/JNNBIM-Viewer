@@ -178,7 +178,12 @@ test('plan: flat view from above that pans but never turns, and gives the 3D vie
   await page.keyboard.press('3');
   await page.waitForTimeout(600);
   const panned = await camera(page);
-  expect(panned.up).toBeCloseTo(1, 4);
+  // The camera's own direction: its position and target differ for a moment while a pan glides out.
+  const down = await page.evaluate(() => {
+    const v = window.__jnn!.viewer as any;
+    return -v.world.camera.three.getWorldDirection(v.pivotMesh.position.clone()).y;
+  });
+  expect(down).toBeCloseTo(1, 6);
   expect(Math.hypot(panned.position[0]! - flat.position[0]!, panned.position[1]! - flat.position[1]!)).toBeGreaterThan(0.5);
 
   await page.getByTestId('plan-cut-height').fill('2');
@@ -396,4 +401,49 @@ test('colour filter: grey until a colour is picked, and the colour survives hove
   expect(await painted(category)).toBe('none');
   await page.keyboard.press('k');
   await expect.poll(() => painted(category)).toBe('e67e22');
+});
+
+test('flat views show the whole building, also from right in front of a wall', async ({ page }) => {
+  // Software rendering needs over a second for each frame of a flat view: fewer pixels, more patience.
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 900, height: 620 });
+  await page.addInitScript(() => localStorage.setItem('jnn-panels', '{"explorer":false,"properties":false}'));
+  await openArch(page);
+  await page.evaluate(() => (window.__jnn!.viewer as any).setGridVisible(false));
+  /** Share of the picture, in percent, that is not background. */
+  const drawn = () =>
+    page.evaluate(async () => {
+      const img = new Image();
+      img.src = (await (window.__jnn!.viewer as any).captureScreenshot({ mimeType: 'image/png' })) as string;
+      await img.decode();
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.width, img.height];
+      const g = c.getContext('2d')!;
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let k = 0; k < d.length; k += 4) if ([0, 1, 2].some((j) => Math.abs(d[k + j]! - d[j]!) > 12)) n++;
+      return (n / (d.length / 4)) * 100;
+    });
+  const show = (view: string) => page.evaluate((v) => (window.__jnn!.viewer as any).setViewPreset(v), view);
+  const flat = () => expect.poll(async () => (await camera(page)).projection, { timeout: 30_000 }).toBe('orthographic');
+
+  await show('front');
+  await flat();
+  await page.waitForTimeout(4000);
+  const whole = await drawn();
+  expect(whole).toBeGreaterThan(2);
+
+  // Where zooming in ends, inside the house and looking out of it: most of it is out of sight.
+  await page.evaluate(() => {
+    const v = window.__jnn!.viewer as any;
+    const { min, max } = v.getCombinedThreeBounds();
+    const [x, y, z] = [max.x - 0.5, (min.y + max.y) / 2, (min.z + max.z) / 2];
+    v.setCamera({ position: [x, -z, y], target: [x + 0.3, -z, y], projection: 'perspective' });
+  });
+  await expect.poll(async () => (await camera(page)).projection, { timeout: 30_000 }).toBe('perspective');
+  await page.waitForTimeout(2500);
+  await show('front');
+  await flat();
+  await expect.poll(async () => Math.abs((await drawn()) - whole), { timeout: 40_000 }).toBeLessThan(whole * 0.03);
 });

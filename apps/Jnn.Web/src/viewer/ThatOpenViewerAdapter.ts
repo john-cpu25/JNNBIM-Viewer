@@ -545,6 +545,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     c.dollyToCursor = dollyToCursorFor(this.nav.preset);
     c.infinityDolly = true;
     c.maxDistance = Infinity;
+    // A flat view takes its size from where the camera stood. From right in front of a wall that is
+    // half a metre, and the default limit (0.01) then stops the zoom out before the building fits.
+    c.minZoom = 1e-6;
     this.applyMouseMapping(false);
   }
 
@@ -1379,6 +1382,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     controls.addEventListener('controlend', this.onControlsEnd);
     controls.addEventListener('update', this.onControlsUpdate);
     controls.addEventListener('rest', this.onControlsRest);
+
+    // Each projection has a camera of its own, and the engine leaves out what its camera does not
+    // see: kept on the old one, a flat view would lack whatever was out of sight before the switch.
+    this.world.camera.projection.onChanged.add(() => {
+      if (!this.world || this.disposed) return;
+      for (const model of fragments.list.values()) model.useCamera(this.world.camera.three);
+      void fragments.core.update(true);
+    });
 
     fragments.list.onItemSet.add(({ value: model }) => {
       if (this.world) {
