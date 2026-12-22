@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Map as MapIcon, Navigation2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Map as MapIcon, Navigation2, Scissors, X } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { storeyZ } from '../domain/model';
 import { runCommand } from '../lib/commands';
 import { useTranslation } from '../i18n';
+import { cn } from '../lib/cn';
 import { IconButton } from './ui';
 
 /** Controls of the flat plan: storey, cut height, close. */
@@ -82,6 +83,20 @@ export function PlanBar() {
           <span>{t(byProject ? 'plan.northProject' : 'plan.northTrue')}</span>
         </button>
       )}
+      <button
+        type="button"
+        data-testid="plan-draw-section"
+        aria-pressed={!!plan.drawing}
+        title={t('plan.drawSectionTitle')}
+        onClick={() => runCommand('sectionPlane', state, dispatch, viewer)}
+        className={cn(
+          'ml-1 flex h-7 items-center gap-1 rounded-md border px-1.5 whitespace-nowrap transition-colors',
+          plan.drawing ? 'border-accent bg-accent-soft text-accent' : 'border-line text-ink hover:border-accent hover:text-accent',
+        )}
+      >
+        <Scissors size={13} />
+        <span className="hidden sm:inline">{t('plan.drawSection')}</span>
+      </button>
       <IconButton
         icon={X}
         label={t('plan.exit')}

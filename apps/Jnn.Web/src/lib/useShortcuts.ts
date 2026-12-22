@@ -17,6 +17,7 @@ const KEYMAP: Record<string, CommandId> = {
   v: 'saveView',
   c: 'sectionSmallBox',
   t: 'togglePlan',
+  k: 'toggleColorFilter',
   escape: 'clear',
 };
 

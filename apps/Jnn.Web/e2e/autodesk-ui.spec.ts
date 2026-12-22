@@ -296,3 +296,104 @@ test('a view straight at a side is flat, and turning away brings perspective bac
   await page.waitForTimeout(1200);
   expect((await camera(page)).projection).toBe('orthographic');
 });
+
+test('a line drawn on the plan opens a flat section, and leads back to the same plan', async ({ page }) => {
+  // Software rendering needs over a second for each frame of a flat view: fewer pixels, more patience.
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 900, height: 620 });
+  await page.addInitScript(() => localStorage.setItem('jnn-panels', '{"explorer":false,"properties":false}'));
+  await openArch(page);
+  await page.keyboard.press('t');
+  await expect(page.getByTestId('plan-bar')).toBeVisible();
+  await page.waitForTimeout(800);
+  const plan = await camera(page);
+
+  await page.getByTestId('plan-draw-section').click();
+  await expect(page.getByTestId('section-line-hint')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('section-line-hint')).toHaveCount(0);
+  await expect(page.getByTestId('plan-bar')).toBeVisible();
+
+  await page.keyboard.press('s');
+  const box = (await page.getByTestId('viewer-host').boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.click(x - 100, y);
+  // Slightly off the horizontal: it snaps.
+  await page.mouse.move(x + 90, y + 4, { steps: 4 });
+  await page.mouse.click(x + 100, y + 4);
+  await expect(page.getByTestId('section-bar')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('plan-bar')).toHaveCount(0);
+  const drawn = await state(page);
+  expect(drawn.sectionView.rotation).toBeCloseTo(0, 6);
+  expect(drawn.selection).toHaveLength(0);
+  const view = () =>
+    page.evaluate(() => {
+      const c = (window.__jnn!.viewer.getCamera() as any).value;
+      const d = c.position.map((v: number, i: number) => v - c.target[i]);
+      const l = Math.hypot(...d);
+      return `${c.projection} ${d.map((v: number) => Math.round(v / l) + 0).join()}`;
+    });
+  await expect.poll(view, { timeout: 30_000 }).toBe('orthographic 0,-1,0');
+
+  await page.getByTestId('section-view-flip').click();
+  await expect.poll(view, { timeout: 30_000 }).toBe('orthographic 0,1,0');
+  const flipped = (await state(page)).section;
+  expect(flipped.max[1]).toBeCloseTo(drawn.section.min[1], 6);
+
+  await page.getByTestId('section-view-plan').click();
+  await expect(page.getByTestId('plan-bar')).toBeVisible({ timeout: 20_000 });
+  await expect
+    .poll(async () => Math.hypot(...(await camera(page)).position.map((v, i) => v - plan.position[i]!)), { timeout: 30_000 })
+    .toBeLessThan(0.05);
+  await page.getByTestId('plan-exit').click();
+  await expect.poll(async () => (await camera(page)).projection, { timeout: 30_000 }).toBe('perspective');
+  expect((await state(page)).section).toBeNull();
+});
+
+test('colour filter: grey until a colour is picked, and the colour survives hover and selection', async ({ page }) => {
+  test.setTimeout(150_000);
+  await openArch(page);
+  /** Colours painted on the elements of a category, as the engine knows them. */
+  const painted = (category: string) =>
+    page.evaluate(async (cat) => {
+      const v = window.__jnn!.viewer as any;
+      const [[modelId, { model }]] = [...v.modelsMap];
+      const ids = (window.__jnn!.getState() as any).model.elements
+        .filter((e: any) => e.category === cat)
+        .map((e: any) => Number(e.id.slice(modelId.length + 1)));
+      const found = await model.getHighlight(ids);
+      // Linear components, as Three.js stores them.
+      const byte = (c: number) => Math.round((c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055) * 255);
+      const hex = ({ r, g, b }: any) => [r, g, b].map((c) => byte(c).toString(16).padStart(2, '0')).join('');
+      return [...new Set(found.map((m: any) => (m?.color ? hex(m.color) : 'none')))].join();
+    }, category);
+  const category = await page.evaluate(() => {
+    const count = new Map<string, number>();
+    for (const e of (window.__jnn!.getState() as any).model.elements) if (/Wall/.test(e.category)) count.set(e.category, (count.get(e.category) ?? 0) + 1);
+    return [...count].sort((a, b) => b[1] - a[1])[0]![0];
+  });
+
+  await page.keyboard.press('k');
+  await expect(page.getByTestId('color-filter-panel')).toBeVisible();
+  expect(await painted(category)).toBe('none');
+  await page.getByTestId(`category-color-${category}`).fill('#e67e22');
+  await expect.poll(() => painted(category)).toBe('e67e22');
+
+  // The panel lies over the small house.
+  await page.getByTestId('color-filter-collapse').click();
+  const { x, y } = await hoverModel(page);
+  await page.mouse.click(x, y);
+  await expect.poll(async () => (await state(page)).selection.length).toBe(1);
+  await page.keyboard.press('Escape');
+  await page.mouse.move(5, 5);
+  await expect.poll(() => painted(category)).toBe('e67e22');
+
+  await page.keyboard.press('k');
+  await expect.poll(() => painted(category)).toBe('none');
+
+  // The page opens grey, and remembers the colours for when the filter is turned on.
+  await openArch(page);
+  expect(await painted(category)).toBe('none');
+  await page.keyboard.press('k');
+  await expect.poll(() => painted(category)).toBe('e67e22');
+});

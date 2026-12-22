@@ -12,6 +12,7 @@ import {
   Ghost,
   Grid3x3,
   Maximize,
+  Palette,
   Ruler,
   Scissors,
   SquareDashed,
@@ -71,10 +72,10 @@ export function Toolbar({ compact }: { compact: boolean }) {
       <Divider vertical />
       <IconButton
         icon={Scissors}
-        label={t('toolbar.sectionPlane')}
+        label={t(inPlan ? 'plan.drawSection' : 'toolbar.sectionPlane')}
         shortcut="S"
-        disabled={!viewer?.capabilities.has('sectionPlane') || inPlan}
-        active={!inPlan && state.section?.kind === 'plane'}
+        disabled={!viewer?.capabilities.has('sectionPlane')}
+        active={inPlan ? !!state.plan?.drawing : state.section?.kind === 'plane'}
         onClick={() => run('sectionPlane')}
       />
       <IconButton
@@ -102,6 +103,15 @@ export function Toolbar({ compact }: { compact: boolean }) {
         disabled={!viewer?.capabilities.has('xray')}
         active={state.xray}
         onClick={() => run('xray')}
+      />
+      <IconButton
+        icon={Palette}
+        label={t('colorFilter.title')}
+        shortcut="K"
+        disabled={!viewer?.setElementColors || state.model.elements.length === 0}
+        active={state.colorFilter}
+        onClick={() => run('toggleColorFilter')}
+        data-testid="color-filter-btn"
       />
       <IconButton
         icon={state.projection === 'perspective' ? View : Box}

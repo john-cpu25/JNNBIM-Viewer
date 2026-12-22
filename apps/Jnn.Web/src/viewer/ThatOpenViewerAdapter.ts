@@ -20,6 +20,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { IDENTITY_TRANSFORM, type JnnElement, type JnnModel, type PropertySet } from '../domain/model';
 import { center as boundsCenter, size as boundsSize, union as unionBounds } from '../domain/bounds';
 import { tightTurnedBounds, turnedBox } from './turnedBounds';
+import { ItemColors } from './itemColors';
 import { isVisible, type VisibilityState } from '../domain/visibility';
 import {
   mapIfcToJnnModel,
@@ -232,6 +233,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private selection = new Set<string>();
   private visibility: VisibilityState = { hidden: new Set(), isolated: new Set() };
   private activeHighlightStyles = new Set<string>();
+  /** Colours of setElementColors(), per model id. */
+  private elementColors = new Map<string, Map<number, string>>();
+  private readonly itemColors = new ItemColors();
   private xray = false;
   private highlighter: OBCF.Highlighter | null = null;
   private pointerDown: { x: number; y: number } | null = null;
@@ -1025,7 +1029,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       documentHidden: typeof document !== 'undefined' && document.hidden,
       hasModel: this.modelsMap.size > 0,
       orthoPlanView:
-        this.currentProjection === 'orthographic' && !!controls && isPlanPolar(controls.polarAngle),
+        // A flat view of a side would be lost by turning.
+        this.faceView || (this.currentProjection === 'orthographic' && !!controls && isPlanPolar(controls.polarAngle)),
     });
   }
 
@@ -1409,6 +1414,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       },
     });
     (highlighter as any).setupEvents(false);
+    // The highlighter repaints everything on each change and knows no colours below its own:
+    // passing over an element would clear the element colours.
+    highlighter.updateColors = () => this.repaint(false);
 
     highlighter.styles.set('hover', {
       color: new THREE.Color(0xf59f00),
@@ -2029,23 +2037,34 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (!dirModel) return fail('invalid-argument', `Unknown preset: ${preset}`);
 
     const dir = turnedToThree(dirModel, options?.trueNorth ? 0 : this.buildingRotation());
-    const frame = () => {
-      if (!this.frameVisible(dir)) this.frameThreeBox(DEFAULT_BOX.clone(), dir);
-    };
-    if (!FACE_PRESETS.has(preset)) this.leaveFaceView(frame);
-    else if (this.currentProjection === 'orthographic') frame();
-    else {
-      this.setProjection('orthographic', () => {
-        frame();
-        // Only now: until the camera is on its way it still looks the old way.
-        this.faceView = true;
-      });
-      this.events.emit('projectionChange', { projection: 'orthographic' });
-    }
+    if (FACE_PRESETS.has(preset)) this.viewFlat(dir);
+    else this.leaveFaceView(() => this.frameOrDefault(dir));
     return okVoid;
   }
 
-  /** Whether the camera looks, or is flying to look, straight along an axis of the building or of the file. */
+  lookFrom(direction: Vec3, options?: { stayFlat?: boolean }): AdapterResult {
+    if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
+    this.viewFlat(toThree(direction), !options?.stayFlat);
+    return okVoid;
+  }
+
+  private frameOrDefault(dir: THREE.Vector3): void {
+    if (!this.frameVisible(dir)) this.frameThreeBox(DEFAULT_BOX.clone(), dir);
+  }
+
+  /** Orthographic view from `dir`. `temporary`: perspective comes back when the camera turns away. */
+  private viewFlat(dir: THREE.Vector3, temporary = this.currentProjection !== 'orthographic'): void {
+    const place = () => {
+      this.frameOrDefault(dir);
+      // Only now: until the camera is on its way it still looks the old way.
+      if (temporary) this.faceView = true;
+    };
+    if (this.currentProjection === 'orthographic') return place();
+    this.setProjection('orthographic', place);
+    this.events.emit('projectionChange', { projection: 'orthographic' });
+  }
+
+  /** Whether the camera looks, or is flying to look, straight along an axis of the building, the file or the section. */
   private looksAtFace(): boolean {
     if (!this.world) return false;
     const { controls } = this.world.camera;
@@ -2053,7 +2072,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   private isFaceDirection(dir: THREE.Vector3): boolean {
-    return [0, this.buildingRotation()].some((rotation) => {
+    return [0, this.buildingRotation(), this.currentSection?.rotation ?? 0].some((rotation) => {
       const d = dir.clone().normalize().applyAxisAngle(UP, -THREE.MathUtils.degToRad(rotation));
       return Math.max(Math.abs(d.x), Math.abs(d.y), Math.abs(d.z)) > 1 - 1e-6;
     });
@@ -2151,7 +2170,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return okVoid;
   }
 
-  setPlanMode(on: boolean, rotation = 0): AdapterResult {
+  setPlanMode(on: boolean, rotation = 0, camera?: CameraState | null): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
     // Looking down, tilted by a hair towards the bottom of the sheet: that sets which way is up.
     const rad = THREE.MathUtils.degToRad(rotation);
@@ -2174,7 +2193,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (!on) return okVoid;
     return this.setProjection('orthographic', () => {
       if (!this.planMode) return;
-      if (!this.frameVisible(dir, false)) this.frameThreeBox(DEFAULT_BOX.clone(), dir, false);
+      if (camera) this.setCamera(camera);
+      else if (!this.frameVisible(dir, false)) this.frameThreeBox(DEFAULT_BOX.clone(), dir, false);
     });
   }
 
@@ -2271,6 +2291,23 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.world.scene.three.background = new THREE.Color(THEME_COLORS[theme]);
       this.rebuildGrid();
     }
+  }
+
+  screenToModel(clientX: number, clientY: number, z: number): Vec3 | null {
+    if (!this.world) return null;
+    const ndc = this.toNdc(clientX, clientY);
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, this.world.camera.three);
+    const { origin, direction } = raycaster.ray;
+    if (Math.abs(direction.y) < 1e-6) return null;
+    return toModel(origin.clone().addScaledVector(direction, (z - origin.y) / direction.y));
+  }
+
+  modelToScreen(point: Vec3): { x: number; y: number } | null {
+    const dom = this.world?.renderer?.three.domElement;
+    if (!this.world || !dom) return null;
+    const v = toThree(point).project(this.world.camera.three);
+    return { x: ((v.x + 1) / 2) * dom.clientWidth, y: ((1 - v.y) / 2) * dom.clientHeight };
   }
 
   projectToScreen(id: string): AdapterResult<{ x: number; y: number; onScreen: boolean }> {
@@ -2865,6 +2902,43 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
     this.activeHighlightStyles.add(styleName);
     return okVoid;
+  }
+
+  setElementColors(colors: ReadonlyMap<string, string> | null): AdapterResult {
+    this.elementColors.clear();
+    for (const [id, color] of colors ?? []) {
+      const { targetModelId, localId } = this.parseElementId(id);
+      if (localId === -1) continue;
+      let items = this.elementColors.get(targetModelId);
+      if (!items) this.elementColors.set(targetModelId, (items = new Map()));
+      items.set(localId, color);
+    }
+    void this.repaint(true);
+    return okVoid;
+  }
+
+  /** Paints highlights over element colours, touching only what changed. */
+  private async repaint(colorsChanged: boolean): Promise<void> {
+    const { highlighter } = this;
+    if (!highlighter || !this.fragments || this.disposed) return;
+    const work: Promise<unknown>[] = [];
+    for (const [modelId, { model }] of this.modelsMap) {
+      const highlights = new Map<number, string>();
+      // Highest priority first.
+      for (const style of (highlighter as any).getStylesByPriority() as string[]) {
+        if (!highlighter.styles.get(style)) continue;
+        for (const id of highlighter.selection[style]?.[modelId] ?? []) if (!highlights.has(id)) highlights.set(id, style);
+      }
+      const { reset, highlight, color } = this.itemColors.change(model, highlights, this.elementColors.get(modelId), colorsChanged);
+      if (reset.length > 0) work.push(model.resetHighlight(reset));
+      for (const [style, ids] of highlight) {
+        const { priority: _, ...definition } = highlighter.styles.get(style) as any;
+        work.push(model.highlight(ids, { ...definition, customId: style }));
+      }
+      for (const [css, ids] of color) work.push(model.setColor(ids, new THREE.Color(css)));
+    }
+    if (work.length > 0) work.push(this.fragments.core.update(true));
+    await Promise.allSettled(work);
   }
 
   setXray(enabled: boolean): AdapterResult {

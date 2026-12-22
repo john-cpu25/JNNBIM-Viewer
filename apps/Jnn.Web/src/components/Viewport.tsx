@@ -4,9 +4,10 @@ import type { JnnModel } from '../domain/model';
 import { ThreeViewerAdapter } from '../viewer/ThreeViewerAdapter';
 import { ThatOpenViewerAdapter } from '../viewer/ThatOpenViewerAdapter';
 import type { AdapterResult, Vec3, ViewerAdapter } from '../viewer/ViewerAdapter';
-import { cubeAround, planeFromHit } from '../viewer/sectionMath';
+import { cubeAround, lineSectionDirection, planeFromHit } from '../viewer/sectionMath';
 import { toTurned, turnedBy } from '../viewer/turnedBounds';
 import { useApp } from '../state/AppContext';
+import type { SectionViewState } from '../state/store';
 import { Toolbar } from './Toolbar';
 import { ViewCube } from './ViewCube';
 import { SectionPanel } from './SectionPanel';
@@ -14,7 +15,11 @@ import { MeasurePanel } from './MeasurePanel';
 import { FpsOverlay } from './FpsOverlay';
 import { loadIfcFile } from '../lib/ifcLoaderHelper';
 import { ViewerContextMenu } from './ViewerContextMenu';
+import { ColorFilterPanel } from './ColorFilterPanel';
+import { elementColors } from '../lib/categoryColors';
 import { PlanBar } from './PlanBar';
+import { SectionBar } from './SectionBar';
+import { SectionLineOverlay } from './SectionLineOverlay';
 import { cn } from '../lib/cn';
 import { useTranslation } from '../i18n';
 
@@ -37,6 +42,11 @@ export const isSampleMode = () => {
   return new URLSearchParams(window.location.search).get('sample') === '1' || import.meta.env.MODE === 'test';
 };
 
+const lookAtSection = (viewer: ViewerAdapter | null, view: SectionViewState) =>
+  viewer?.lookFrom?.(lineSectionDirection(view.rotation, view.flipped), {
+    stayFlat: view.plan.previous.projection === 'orthographic',
+  });
+
 export function Viewport({ model, onViewer, compact }: { model: JnnModel; onViewer: (v: ViewerAdapter | null) => void; compact: boolean }) {
   const { state, dispatch, viewer } = useApp();
   const { t } = useTranslation();
@@ -44,6 +54,8 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
   const fileInputRef = useRef<HTMLInputElement>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  /** The viewer reports a click a moment after it: by then the drawing may be over. */
+  const lineDrawnAt = useRef(-Infinity);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -92,6 +104,8 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     }
 
     const offPick = adapter.on('pick', ({ result, additive }) => {
+      // The click placed an end of a section line.
+      if (stateRef.current.plan?.drawing || performance.now() - lineDrawnAt.current < 1000) return;
       if (stateRef.current.sectionPickMode) {
         const rotation = stateRef.current.model.projectRotation ?? 0;
         if (result && stateRef.current.sectionPickKind === 'box') {
@@ -196,9 +210,11 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
   }, [viewer, state.visibility]);
   useEffect(() => report(viewer?.setSection(state.section)), [viewer, state.section]);
   const inPlan = state.plan !== null;
+  const { sectionView } = state;
+  const flatSection = sectionView !== null;
   useEffect(
-    () => report(viewer?.setSectionFrameVisible?.(state.sectionFrameVisible && !inPlan)),
-    [viewer, state.sectionFrameVisible, inPlan],
+    () => report(viewer?.setSectionFrameVisible?.(state.sectionFrameVisible && !inPlan && !flatSection)),
+    [viewer, state.sectionFrameVisible, inPlan, flatSection],
   );
   useEffect(() => {
     if (!viewer) return;
@@ -219,11 +235,25 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     });
   }, [viewer, dispatch]);
   useEffect(() => report(viewer?.setXray(state.xray)), [viewer, state.xray]);
+  useEffect(() => {
+    if (!viewer?.setElementColors) return;
+    if (!state.colorFilter) {
+      report(viewer.setElementColors(null));
+      return;
+    }
+    // The colour picker reports every shade it is dragged over.
+    const timer = setTimeout(() => report(viewer.setElementColors?.(elementColors(state.model.elements, state.categoryColors))), 60);
+    return () => clearTimeout(timer);
+  }, [viewer, state.colorFilter, state.categoryColors, state.model]);
   useEffect(() => report(viewer?.setGridVisible?.(state.gridVisible)), [viewer, state.gridVisible]);
   useEffect(() => report(viewer?.setProjection(state.projection)), [viewer, state.projection]);
   // After the section effect: the plan is framed to what the section leaves visible.
   const planRotation = state.plan?.north === 'project' ? (state.model.projectRotation ?? 0) : 0;
-  useEffect(() => report(viewer?.setPlanMode?.(inPlan, planRotation)), [viewer, inPlan, planRotation]);
+  useEffect(() => report(viewer?.setPlanMode?.(inPlan, planRotation, stateRef.current.plan?.camera)), [viewer, inPlan, planRotation]);
+  // Also after the section effect, for the same reason.
+  useEffect(() => {
+    if (sectionView) report(lookAtSection(viewer, sectionView));
+  }, [viewer, sectionView]);
   useEffect(() => {
     viewer?.setNavigationSettings?.(state.navigation);
   }, [viewer, state.navigation]);
@@ -366,6 +396,8 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
         <>
           {!compact && !isNarrow && !inPlan && <ViewCube />}
           {inPlan && <PlanBar />}
+          {state.plan?.drawing && <SectionLineOverlay host={hostRef} onDrawn={() => (lineDrawnAt.current = performance.now())} />}
+          {flatSection && <SectionBar onLookStraight={() => report(lookAtSection(viewer, sectionView))} />}
           {!showEmptyState && !inPlan && viewer?.capabilities.has('autoRotate') && (
             <button
               type="button"
@@ -385,7 +417,8 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
               <span>{state.autoRotate ? t('viewport.autoRotateStop') : t('viewport.autoRotateStart')}</span>
             </button>
           )}
-          {state.section && !inPlan && <SectionPanel compact={compact} />}
+          {state.section && !inPlan && !flatSection && <SectionPanel compact={compact} />}
+          {state.colorFilter && !showEmptyState && <ColorFilterPanel belowCube={!compact && !isNarrow && !inPlan} />}
           {state.measurePanelOpen && <MeasurePanel compact={compact} />}
           {state.walkMode && (
             <div
@@ -547,10 +580,10 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
               }}
             />
           )}
-          {hovered && !compact && (
+          {hovered && !compact && !state.plan?.drawing && (
             <div className={cn(
                 'pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-md bg-surface/90 px-2.5 py-1 text-xs text-muted shadow-float backdrop-blur',
-                inPlan ? 'top-14' : 'top-3',
+                inPlan || flatSection ? 'top-14' : 'top-3',
               )}>
               <span className="text-ink">{hovered.category}</span> · {hovered.name}
             </div>

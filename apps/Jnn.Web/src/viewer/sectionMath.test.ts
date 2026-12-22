@@ -4,9 +4,13 @@ import {
   axisDragParam,
   boxForStorey,
   clampBox,
+  lineSectionBox,
+  lineSectionDirection,
   planeFromHit,
+  sectionLine,
   snapValue,
 } from './sectionMath';
+import { fromTurned, toTurned } from './turnedBounds';
 import type { Bounds, Vec3 } from './ViewerAdapter';
 
 describe('sectionMath', () => {
@@ -150,5 +154,32 @@ describe('sectionMath', () => {
       expect(res.min[2]).toBeCloseTo(7.15, 4);
       expect(res.max[2]).toBeCloseTo(9.5, 4);
     });
+  });
+});
+
+describe('section line on a plan', () => {
+  it('snaps to the walls of a turned building, keeping its start', () => {
+    const rot = -6.679;
+    const near = fromTurned([10, 0.4, 0], rot);
+    const { to, rotation, length } = sectionLine([0, 0, 0], near, rot);
+    expect(rotation).toBeCloseTo(rot, 9);
+    expect(length).toBeCloseTo(10, 6);
+    expect(toTurned(to, rot)[1]).toBeCloseTo(0, 9);
+    expect(sectionLine([0, 0, 0], near, rot, false).rotation).not.toBeCloseTo(rot, 1);
+    // 20 degrees off the walls is meant.
+    expect(sectionLine([0, 0, 0], fromTurned([10, 0, 0], rot + 20), rot).rotation).toBeCloseTo(rot + 20, 6);
+  });
+
+  it.each([0, 37, -120.91, 180])('keeps what is left of the line and looks at it, line at %s degrees', (rotation) => {
+    const from = fromTurned([2, 3, 0], rotation);
+    const to = fromTurned([12, 3, 0], rotation);
+    const bounds = { min: [-20, -20, 0] as Vec3, max: [20, 20, 9] as Vec3 };
+    const box = lineSectionBox(from, to, rotation, false, bounds);
+    [2, 3, -1].forEach((v, i) => expect(box.min[i]).toBeCloseTo(v));
+    [12, 21, 10].forEach((v, i) => expect(box.max[i]).toBeCloseTo(v));
+    // The camera stands on the side that is cut away.
+    expect(toTurned(lineSectionDirection(rotation, false), rotation)[1]).toBeCloseTo(-1);
+    expect(lineSectionBox(from, to, rotation, true, bounds).max[1]).toBeCloseTo(3);
+    expect(toTurned(lineSectionDirection(rotation, true), rotation)[1]).toBeCloseTo(1);
   });
 });

@@ -25,6 +25,8 @@ export type CommandId =
   | 'sectionPick'
   | 'sectionSmallBox'
   | 'togglePlan'
+  | 'toggleColorFilter'
+  | 'closeSectionView'
   | 'sectionOff'
   | 'saveView'
   | 'projection'
@@ -92,6 +94,12 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
   const cap = COMMAND_CAPABILITY[id];
   if (cap && v && !v.capabilities.has(cap)) {
     dispatch({ type: 'notify', tone: 'warning', text: `“${cap}” is not supported by the ${v.id} viewer.` });
+    return;
+  }
+  if (s.plan && id === 'sectionPlane') {
+    // On a plan, a section is drawn as a line.
+    if (!s.plan.drawing && (s.measurePanelOpen || s.measureTool)) dispatch({ type: 'setMeasurePanelOpen', open: false });
+    dispatch({ type: 'setPlan', drawing: !s.plan.drawing });
     return;
   }
   if (s.plan && NOT_IN_PLAN.has(id)) return;
@@ -175,6 +183,7 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
       dispatch({ type: 'setSectionPickMode', on: !(s.sectionPickMode && s.sectionPickKind === 'box'), kind: 'box' });
       return;
     case 'togglePlan': {
+      if (s.sectionView) return dispatch({ type: 'returnToPlan' });
       if (!s.plan) {
         const camera = v?.getCamera();
         if (s.walkMode) runCommand('toggleWalk', s, dispatch, v);
@@ -187,6 +196,15 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
       if (camera) v?.setCamera(camera);
       return;
     }
+    case 'closeSectionView': {
+      const camera = s.sectionView?.plan.previous.camera;
+      dispatch({ type: 'closeSectionView' });
+      if (camera) v?.setCamera(camera);
+      return;
+    }
+    case 'toggleColorFilter':
+      if (v?.setElementColors) dispatch({ type: 'setColorFilter', on: !s.colorFilter });
+      return;
     case 'sectionOff':
       dispatch({ type: 'setSection', section: null });
       return;
@@ -280,6 +298,10 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
           return;
         }
         dispatch({ type: 'setMeasurePanelOpen', open: false });
+        return;
+      }
+      if (s.plan?.drawing) {
+        dispatch({ type: 'setPlan', drawing: false });
         return;
       }
       if (s.sectionPickMode) {

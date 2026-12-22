@@ -260,8 +260,18 @@ export interface ViewerAdapter {
    * Flat plan: orthographic, straight from above, rotation locked, left drag pans.
    * Leaving only unlocks the camera; the caller puts back the view it wants.
    * `rotation` (degrees) is the direction of the model that runs to the right on screen.
+   * `camera`: a view of the plan to come back to; left out, the plan is framed whole.
    */
-  setPlanMode?(on: boolean, rotation?: number): AdapterResult;
+  setPlanMode?(on: boolean, rotation?: number, camera?: CameraState | null): AdapterResult;
+  /**
+   * Flat view from `direction` (from the target to the camera) of what the section leaves.
+   * Turning away brings perspective back, unless `stayFlat`.
+   */
+  lookFrom?(direction: Vec3, options?: { stayFlat?: boolean }): AdapterResult;
+  /** Point at height `z` under a client pixel. */
+  screenToModel?(clientX: number, clientY: number, z: number): Vec3 | null;
+  /** Pixel of a point, relative to the container. */
+  modelToScreen?(point: Vec3): { x: number; y: number } | null;
   /** Prepare camera controls for an orbit gesture (e.g. ViewCube drag). Sets orbit point to selection center if active. */
   beginOrbit?(): AdapterResult | void;
 
@@ -270,6 +280,11 @@ export interface ViewerAdapter {
 
   /** Colour override; `null` clears highlights. Accepts array of IDs or Map of id->color. Colour is CSS hex. */
   highlight(ids: readonly string[] | Map<string, string> | null, color?: string): AdapterResult;
+  /**
+   * Colour of elements (id -> CSS hex) under selection, hover and highlights; the rest keep their
+   * own material. `null`: none. Transparent materials stay transparent.
+   */
+  setElementColors?(colors: ReadonlyMap<string, string> | null): AdapterResult;
   setXray(enabled: boolean): AdapterResult;
   setGridVisible?(visible: boolean): AdapterResult;
   setTheme(theme: 'light' | 'dark'): void;

@@ -103,3 +103,32 @@ describe('sections of a building that stands at an angle to its file', () => {
     expect(s.section).not.toHaveProperty('rotation');
   });
 });
+
+describe('section drawn on a plan', () => {
+  const planCamera: CameraState = { position: [0, 0, 100], target: [0, 0, 0], projection: 'orthographic', viewHeight: 20 };
+  const draw = () =>
+    reducer(reducer(enter(), { type: 'setPlan', drawing: true }), {
+      type: 'cutAlongLine', from: [-10, 5, 0], to: [20, 5, 0], rotation: 0, bounds, camera: planCamera,
+    });
+
+  it('shows what lies up the sheet, as wide as the line, and the other side when flipped', () => {
+    const s = draw();
+    expect(s.plan).toBeNull();
+    expect(s.section).toEqual({ kind: 'box', min: [-10, 5, -12], max: [20, 24, 28] });
+    expect(reducer(s, { type: 'flipSectionView' }).section).toEqual({ kind: 'box', min: [-10, -71, -12], max: [20, 5, 28] });
+    // It must not replace the box the user set up.
+    expect(s.lastSectionBox).toEqual({});
+  });
+
+  it('goes back to the same plan at the same place, no longer drawing', () => {
+    const s = reducer(reducer(draw(), { type: 'setProjection', projection: 'perspective' }), { type: 'returnToPlan' });
+    expect(s).toMatchObject({ sectionView: null, projection: 'orthographic', plan: { storeyId: 'g', drawing: false, camera: planCamera } });
+    expect(cutTop(s)).toBeCloseTo(-0.85);
+    expect(reducer(s, { type: 'exitPlan' })).toMatchObject({ section: before, projection: 'perspective' });
+  });
+
+  it('gives back the 3D view when closed, and ends when another section is made', () => {
+    expect(reducer(draw(), { type: 'closeSectionView' })).toMatchObject({ sectionView: null, plan: null, section: before, projection: 'perspective' });
+    expect(reducer(draw(), { type: 'setSection', section: before }).sectionView).toBeNull();
+  });
+});

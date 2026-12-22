@@ -10,7 +10,7 @@ import {
 } from '../domain/tree';
 import { EMPTY_VISIBILITY, hide, isolate, show, toggleGroup, type VisibilityState } from '../domain/visibility';
 import { boundsOf, isEmpty } from '../domain/bounds';
-import { boxForStorey, cubeAround, planBox } from '../viewer/sectionMath';
+import { boxForStorey, cubeAround, lineSectionBox, planBox } from '../viewer/sectionMath';
 import { turnedBy } from '../viewer/turnedBounds';
 import {
   DEFAULT_NAV,
@@ -27,6 +27,7 @@ import {
 import { loadSavedMeasureSettings, saveMeasureSettings } from '../lib/measure';
 import { loadSavedViews, mergeSavedViews, saveSavedViews, MAX_SAVED_VIEWS, type SavedView } from '../lib/savedViews';
 import { currentLocale, translate } from '../i18n';
+import { loadCategoryColors, saveCategoryColors } from '../lib/categoryColors';
 import { loadAutoRotate, saveAutoRotate } from '../lib/autoRotatePref';
 
 export type Theme = 'light' | 'dark';
@@ -65,10 +66,15 @@ export interface AppState {
   /** Side of the small section box, metres. */
   smallBoxSize: number;
   plan: PlanState | null;
+  sectionView: SectionViewState | null;
   initialSectionBox: SectionBox | null;
   lastSectionBox: Record<string, SectionBox>;
   lastSectionPlane: Record<string, Extract<SectionSpec, { kind: 'plane' }>>;
   xray: boolean;
+  /** Colour filter: while on, categories are painted in `categoryColors`. Off when the app opens. */
+  colorFilter: boolean;
+  /** Colours the user picked, by category. A category without one keeps its material. */
+  categoryColors: Record<string, string>;
   projection: 'perspective' | 'orthographic';
   theme: Theme;
   explorerOpen: boolean;
@@ -101,7 +107,24 @@ export interface PlanState {
   north: 'project' | 'true';
   /** Whole model, along the building's axes. */
   bounds: Bounds;
+  /** A section line is being drawn on the plan. */
+  drawing?: boolean;
+  /** Where the plan was looked at when a section was drawn on it. */
+  camera?: CameraState | null;
   previous: { camera: CameraState | null; section: SectionSpec | null; projection: AppState['projection'] };
+}
+
+/** Flat view of a section drawn on a plan. */
+export interface SectionViewState {
+  from: Vec3;
+  to: Vec3;
+  /** Direction of the line, degrees from the file's X axis. */
+  rotation: number;
+  flipped: boolean;
+  /** Whole model, along the line. */
+  bounds: Bounds;
+  /** Plan it was drawn on. */
+  plan: PlanState;
 }
 
 export const DEFAULT_CUT_HEIGHT = 1.2;
@@ -126,8 +149,15 @@ export type Action =
   | { type: 'setSectionPickMode'; on: boolean; kind?: AppState['sectionPickKind'] }
   | { type: 'setSmallBoxSize'; size: number }
   | { type: 'enterPlan'; bounds: Bounds; camera: CameraState | null; storeyId?: string }
-  | { type: 'setPlan'; storeyId?: string; cutHeight?: number; north?: PlanState['north'] }
+  | { type: 'setPlan'; storeyId?: string; cutHeight?: number; north?: PlanState['north']; drawing?: boolean }
+  | ({ type: 'cutAlongLine'; camera: CameraState | null } & Pick<SectionViewState, 'from' | 'to' | 'rotation' | 'bounds'>)
+  | { type: 'flipSectionView' }
+  | { type: 'returnToPlan' }
+  | { type: 'closeSectionView' }
   | { type: 'exitPlan' }
+  | { type: 'setColorFilter'; on: boolean }
+  /** `color` null takes the colour away; without `category`, all of them. */
+  | { type: 'setCategoryColor'; category?: string; color: string | null }
   | { type: 'toggleXray' }
   | { type: 'setXray'; enabled: boolean }
   | { type: 'setProjection'; projection: AppState['projection'] }
@@ -240,6 +270,12 @@ function withPlan(state: AppState, plan: PlanState): AppState {
   return { ...state, plan, section: { kind: 'box', ...box, ...turnedBy(state.model.projectRotation) } };
 }
 
+/** Section of a line drawn on a plan. It is not remembered as the user's section box. */
+function withSectionView(state: AppState, view: SectionViewState): AppState {
+  const box = lineSectionBox(view.from, view.to, view.rotation, view.flipped, view.bounds);
+  return { ...state, plan: null, sectionView: view, section: { kind: 'box', ...box, ...turnedBy(view.rotation) } };
+}
+
 export function createInitialState(model: JnnModel, theme: Theme): AppState {
   const panels = loadPanels();
   const fed: FederatedModel = {
@@ -270,10 +306,13 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     sectionPickKind: 'plane',
     smallBoxSize: 4,
     plan: null,
+    sectionView: null,
     initialSectionBox: null,
     lastSectionBox: {},
     lastSectionPlane: {},
     xray: false,
+    colorFilter: false,
+    categoryColors: loadCategoryColors(),
     projection: 'perspective',
     theme,
     explorerOpen: panels.explorer,
@@ -384,6 +423,7 @@ export function reducer(state: AppState, action: Action): AppState {
         section,
         // A plan is a section of its own: any other section ends it.
         plan: null,
+        sectionView: null,
         initialSectionBox,
         lastSectionBox,
         lastSectionPlane,
@@ -402,7 +442,7 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case 'enterPlan':
       return withPlan(
-        { ...state, projection: 'orthographic', sectionPickMode: false },
+        { ...state, projection: 'orthographic', sectionPickMode: false, sectionView: null },
         {
           storeyId: action.storeyId ?? state.selectedStoreyId ?? defaultStorey(state.model.storeys)?.id ?? null,
           cutHeight: DEFAULT_CUT_HEIGHT,
@@ -418,12 +458,38 @@ export function reducer(state: AppState, action: Action): AppState {
             storeyId: action.storeyId ?? state.plan.storeyId,
             cutHeight: action.cutHeight ?? state.plan.cutHeight,
             north: action.north ?? state.plan.north,
+            drawing: action.drawing ?? state.plan.drawing,
           })
         : state;
+    case 'cutAlongLine': {
+      if (!state.plan) return state;
+      const { from, to, rotation, bounds, camera } = action;
+      return withSectionView(state, { from, to, rotation, bounds, flipped: false, plan: { ...state.plan, drawing: false, camera } });
+    }
+    case 'flipSectionView':
+      return state.sectionView ? withSectionView(state, { ...state.sectionView, flipped: !state.sectionView.flipped }) : state;
+    case 'returnToPlan':
+      return state.sectionView
+        ? withPlan({ ...state, sectionView: null, projection: 'orthographic' }, state.sectionView.plan)
+        : state;
+    case 'closeSectionView': {
+      if (!state.sectionView) return state;
+      const { section, projection } = state.sectionView.plan.previous;
+      return { ...state, sectionView: null, section, projection };
+    }
     case 'exitPlan':
       return state.plan
         ? { ...state, plan: null, section: state.plan.previous.section, projection: state.plan.previous.projection }
         : state;
+    case 'setColorFilter':
+      return { ...state, colorFilter: action.on };
+    case 'setCategoryColor': {
+      const categoryColors = action.category ? { ...state.categoryColors } : {};
+      if (action.category && action.color) categoryColors[action.category] = action.color;
+      else if (action.category) delete categoryColors[action.category];
+      saveCategoryColors(categoryColors);
+      return { ...state, categoryColors };
+    }
     case 'toggleXray':
       return { ...state, xray: !state.xray };
     case 'setXray':
@@ -477,6 +543,8 @@ export function reducer(state: AppState, action: Action): AppState {
         rightTab: state.rightTab,
         mobilePane: state.mobilePane,
         gridVisible: state.gridVisible,
+        colorFilter: state.colorFilter,
+        categoryColors: state.categoryColors,
         navigation: state.navigation,
         autoRotate: state.autoRotate,
         settingsOpen: state.settingsOpen,
@@ -507,6 +575,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         // The new model may reach outside the plan's cut.
         ...(state.plan ? { plan: null, section: state.plan.previous.section } : {}),
+        ...(state.sectionView ? { sectionView: null, section: state.sectionView.plan.previous.section } : {}),
         model: combined,
         models: nextModels,
         // Views saved for this set of models earlier, plus the ones made since opening the first model.
@@ -593,6 +662,7 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         plan: null,
+        sectionView: null,
         section: action.view.section,
         visibility: {
           hidden: new Set(action.view.visibility.hidden),
@@ -630,6 +700,7 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         plan: null,
+        sectionView: null,
         selectedStoreyId: action.storeyId,
         visibility: nextVis,
         xray: Boolean(action.ghostOthers),

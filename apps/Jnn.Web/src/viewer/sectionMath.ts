@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { storeyZ } from '../domain/model';
+import { fromTurned, toTurned } from './turnedBounds';
 import type { Bounds, SectionAxis, Vec3 } from './ViewerAdapter';
 
 /**
@@ -125,3 +126,41 @@ export function planBox(floorZ: number, cutHeight: number, bounds: Bounds): { mi
     max: [bounds.max[0] + 1, bounds.max[1] + 1, floorZ + cutHeight],
   };
 }
+
+/** Closer than this to a multiple of 45 degrees from the walls, a drawn section line is meant to be on it. */
+const LINE_SNAP = 4;
+
+/**
+ * Section line drawn on a plan: its end, and its direction in degrees from the file's X axis.
+ * `buildingRotation` is the direction of the building's X axis; `snap` turns the line onto the walls.
+ */
+export function sectionLine(from: Vec3, to: Vec3, buildingRotation: number, snap = true): { to: Vec3; rotation: number; length: number } {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const angle = THREE.MathUtils.radToDeg(Math.atan2(dy, dx));
+  const onWalls = Math.round((angle - buildingRotation) / 45) * 45 + buildingRotation;
+  const snapped = snap && Math.abs(angle - onWalls) < LINE_SNAP;
+  const raw = snapped ? onWalls : angle;
+  const rotation = raw > 180 ? raw - 360 : raw <= -180 ? raw + 360 : raw;
+  if (!snapped) return { to, rotation, length: Math.hypot(dx, dy) };
+  const a = toTurned(from, rotation);
+  const x = toTurned(to, rotation)[0];
+  return { to: fromTurned([x, a[1], to[2]], rotation), rotation, length: x - a[0] };
+}
+
+/**
+ * Section box behind a line drawn on a plan, along axes turned by the line's `rotation`: as wide
+ * as the line, reaching to the far side of the model. As in Revit, a line drawn from left to
+ * right looks up the sheet; `flipped` looks the other way.
+ */
+export function lineSectionBox(from: Vec3, to: Vec3, rotation: number, flipped: boolean, bounds: Bounds): { min: Vec3; max: Vec3 } {
+  const [x1, y] = toTurned(from, rotation);
+  const [x2] = toTurned(to, rotation);
+  return {
+    min: [x1, flipped ? Math.min(bounds.min[1], y) - 1 : y, bounds.min[2] - 1],
+    max: [x2, flipped ? y : Math.max(bounds.max[1], y) + 1, bounds.max[2] + 1],
+  };
+}
+
+/** From what a drawn section shows towards the viewer. */
+export const lineSectionDirection = (rotation: number, flipped: boolean): Vec3 => fromTurned([0, flipped ? 1 : -1, 0], rotation);

@@ -112,6 +112,8 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - Thanh phía trên: chọn tầng (hoặc mũi tên lên / xuống tầng kề), nhập **chiều cao cắt** so với sàn (mặc định 1,2 m). Tường, cột bị cắt được tô đậm; phần nhìn thấy kéo xuống 1,5 m dưới cốt tầng.
 - **Hướng Bắc:** File xuất từ Revit theo *Shared Coordinates* bị xoay theo Bắc thực, nên nhà nằm nghiêng. Mặt bằng mặc định đặt thẳng theo **Bắc dự án**; bấm nút hướng Bắc trên thanh để chuyển sang **Bắc thực**. Mũi tên trên nút luôn chỉ Bắc thực.
 - Chọn cấu kiện, đo kích thước, lưu góc nhìn và chụp ảnh vẫn dùng được.
+- **Vẽ mặt cắt (phím `S` khi đang ở mặt bằng):** Bấm 2 điểm để vẽ đường cắt. Đường tự bắt theo trục nhà (0° / 45° / 90°), giữ `Alt` để vẽ góc tự do, `Esc` để hủy. Mũi tên ở hai đầu chỉ hướng nhìn: vẽ từ trái sang phải thì nhìn lên phía trên mặt bằng, như Revit.
+- App mở ngay hình cắt phẳng, rộng bằng đường vừa vẽ. Thanh phía trên có nút **đảo hướng nhìn**, **nhìn thẳng** (sau khi đã xoay), **Về mặt bằng** (hoặc phím `T`) để về đúng chỗ đang xem, và **✕** để về góc nhìn 3D ban đầu.
 - Bấm `T` lần nữa hoặc nút **✕** để về đúng góc nhìn 3D và mặt cắt trước đó.
 
 ### 2.3. Hộp Cắt 3D & Mặt Cắt Phẳng Nâng Cấp (Mốc 4)
@@ -124,6 +126,11 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - **Cắt theo Tầng (Storey Crop):** Menu thả xuống danh sách tầng cho phép cắt nhanh mặt bằng ở độ cao 1.2m phía trên sàn tầng được chọn.
 - **🎯 Cắt Theo Mặt (Pick-face Cutting):** Bấm nút "Cắt theo mặt" trên panel (hoặc phím tắt) rồi nhấp vào bất kỳ bề mặt cấu kiện nào trong mô hình 3D, mặt phẳng cắt sẽ tự động xoay vuông góc và đặt đúng vị trí mặt phẳng đó.
 - **Ẩn/Hiện Khung Cắt:** Nút hình con mắt trên thanh tiêu đề panel cho phép ẩn tạm thời khung dây và tay nắm mà vẫn giữ nguyên lát cắt.
+
+### 2.4. Tô màu theo category (phím `K`)
+- Mới mở web, mô hình luôn có màu xám mặc định. Bấm nút bảng màu trên thanh công cụ hoặc phím `K` để vào chế độ tô màu.
+- Bấm ô màu cạnh từng category để tự chọn màu. Category chưa chọn thì vẫn giữ màu xám. Bấm **✕** ở từng dòng để bỏ màu, hoặc **Bỏ hết màu**.
+- Bấm `K` lần nữa để về màu xám. Các màu đã chọn được nhớ trên trình duyệt, lần sau bật lại là có.
 
 ---
 
