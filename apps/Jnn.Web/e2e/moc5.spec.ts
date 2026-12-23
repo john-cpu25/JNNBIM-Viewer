@@ -284,7 +284,7 @@ test.describe('Mốc 5: Group I - Measurement Tools on ThatOpen', () => {
             const vol = stateItems.find((m: any) => m.tool === 'volume');
             return vol ? vol.value : 0;
           },
-          { timeout: 5000 },
+          { timeout: 20_000 },
         )
         .toBeGreaterThan(0);
 

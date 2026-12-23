@@ -2376,13 +2376,16 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         }
       }
       // Next to an outline the cursor is over what lies behind, so its surroundings count too.
-      for (const [dx, dy] of around ? SNAP_LOOKS : SNAP_LOOKS.slice(0, 1)) {
-        const pick = await picker.getFullPick(this.toNdc(clientX + dx, clientY + dy));
+      // Asked for in one go: each pick reads back from the graphics card, which waits for the frame
+      // being drawn, and between two waits another frame would start.
+      const looks = around ? SNAP_LOOKS : SNAP_LOOKS.slice(0, 1);
+      const picks = await Promise.all(looks.map(([dx, dy]) => picker.getFullPick(this.toNdc(clientX + dx, clientY + dy))));
+      for (const [i, pick] of picks.entries()) {
         if (!pick || ![...this.modelsMap.values()].some((e) => e.model.modelId === pick.modelId)) continue;
         const key = `${pick.modelId}:${pick.itemId}`;
         const item = near.get(key) ?? (await this.snapItem(key, pick.modelId, pick.itemId));
         near.set(key, item);
-        if (dx === 0 && dy === 0) {
+        if (i === 0) {
           const point = toModel(pick.point);
           const normal = pick.normal && exactNormal(item, point, toModel(pick.normal));
           hit = normal ? { point, normal } : { point };

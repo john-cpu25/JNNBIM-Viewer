@@ -1,4 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect as quick, test, type Page } from '@playwright/test';
+
+/** The page stands still while the software renderer draws a flat view, for seconds on a busy machine. */
+const expect = quick.configure({ timeout: 45_000 });
 
 /** Dimensions, quantities of a storey, and view ranges, on a real IFC. */
 async function openArch(page: Page) {
@@ -53,7 +56,7 @@ test('volume and floor area of a whole storey, without anything painted over the
   const before = await drawn();
   await page.mouse.move(at!.x - 4, at!.y);
   await page.mouse.move(at!.x, at!.y);
-  await expect.poll(async () => (await state(page)).hovered, { timeout: 15_000 }).not.toBeNull();
+  await expect.poll(async () => (await state(page)).hovered).not.toBeNull();
   await page.waitForTimeout(400);
   // The engine's own tool laid a white sheet over the hovered slab here.
   expect(await drawn()).toBe(before);
@@ -63,7 +66,7 @@ test('volume and floor area of a whole storey, without anything painted over the
     return s.byId.get(s.hovered);
   });
   await page.mouse.click(at!.x, at!.y);
-  await expect(page.getByTestId('measure-item')).toHaveCount(1, { timeout: 15_000 });
+  await expect(page.getByTestId('measure-item')).toHaveCount(1);
   const measured = await state(page);
   const storey = measured.model.elements.filter((e: any) => e.storey === clicked.storey);
   expect(measured.selection).toHaveLength(storey.length);
@@ -80,7 +83,7 @@ test('volume and floor area of a whole storey, without anything painted over the
   // Floor area from the list of storeys: at least the largest slab, at most the box around them.
   await page.getByRole('radio', { name: /^(Area|Diện tích)$/ }).click();
   await page.getByTestId('takeoff-storey').selectOption({ label: clicked.storey });
-  await expect(page.getByTestId('measure-item')).toHaveCount(2, { timeout: 15_000 });
+  await expect(page.getByTestId('measure-item')).toHaveCount(2);
   const area = (await state(page)).measurements[1];
   expect(area).toMatchObject({ tool: 'area', unit: 'm2' });
   const limits = await page.evaluate(async (name) => {
@@ -101,10 +104,9 @@ test('volume and floor area of a whole storey, without anything painted over the
 });
 
 test('dimensions on a plan catch edges at a right angle, and chain along one line', async ({ page }) => {
-  test.setTimeout(150_000);
-  // Each look at a flat view waits for a frame of the software renderer.
-  const slow = { timeout: 30_000 };
+  test.setTimeout(240_000);
   await openArch(page);
+  await page.setViewportSize({ width: 900, height: 460 });
   const wall = await outerWall(page);
   await page.keyboard.press('t');
   await expect(page.getByTestId('plan-bar')).toBeVisible();
@@ -134,14 +136,14 @@ test('dimensions on a plan catch edges at a right angle, and chain along one lin
   const hover = async (p: { x: number; y: number }, kind: string) => {
     await page.mouse.move(p.x - 3, p.y);
     await page.mouse.move(p.x, p.y);
-    await expect(mark).toHaveAttribute('data-kind', kind, slow);
+    await expect(mark).toHaveAttribute('data-kind', kind);
   };
   await hover(low!, 'nearest');
   await page.mouse.click(low!.x, low!.y);
-  await expect(page.getByTestId('dimension-hint')).toContainText(/thứ hai|second/, slow);
+  await expect(page.getByTestId('dimension-hint')).toContainText(/thứ hai|second/);
   // Esc drops the first point and leaves the panel open.
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('dimension-hint')).toContainText(/thứ nhất|first/, slow);
+  await expect(page.getByTestId('dimension-hint')).toContainText(/thứ nhất|first/);
   await expect(page.getByTestId('measure-panel')).toBeVisible();
 
   await page.getByTestId('dim-chain').check();
@@ -150,11 +152,11 @@ test('dimensions on a plan catch edges at a right angle, and chain along one lin
   // Further along the wall: the dimension is still square to it.
   await hover(high!, 'perpendicular');
   await page.mouse.click(high!.x, high!.y);
-  await expect(page.getByTestId('dimension-hint')).toContainText(/đặt|goes/, slow);
+  await expect(page.getByTestId('dimension-hint')).toContainText(/đặt|goes/);
   await page.mouse.move(aside!.x, aside!.y);
-  await expect(page.getByTestId('dimension-preview')).toBeVisible(slow);
+  await expect(page.getByTestId('dimension-preview')).toBeVisible();
   await page.mouse.click(aside!.x, aside!.y);
-  await expect(page.getByTestId('dimension')).toHaveCount(1, slow);
+  await expect(page.getByTestId('dimension')).toHaveCount(1);
   const thickness = (wall.max[0]! - wall.min[0]!) * 1000;
   const first = (await state(page)).measurements[0];
   expect(Math.abs(first.value - thickness)).toBeLessThan(1);
@@ -163,9 +165,9 @@ test('dimensions on a plan catch edges at a right angle, and chain along one lin
   // Back to the first face, on the same line.
   await page.mouse.move(low!.x - 3, low!.y);
   await page.mouse.move(low!.x, low!.y);
-  await expect(mark).toBeVisible(slow);
+  await expect(mark).toBeVisible();
   await page.mouse.click(low!.x, low!.y);
-  await expect(page.getByTestId('dimension')).toHaveCount(2, slow);
+  await expect(page.getByTestId('dimension')).toHaveCount(2);
   const [one, two] = (await state(page)).dimensions;
   expect(two.a).toEqual(one.b);
   expect(two.at).toEqual(one.at);
@@ -180,7 +182,7 @@ test('dimensions on a plan catch edges at a right angle, and chain along one lin
   });
   if (above !== wall.storey) {
     await page.getByTestId('plan-storey').selectOption({ label: above });
-    await expect(page.getByTestId('dimension')).toHaveCount(0, slow);
+    await expect(page.getByTestId('dimension')).toHaveCount(0);
   }
 });
 
@@ -195,9 +197,9 @@ test('a dimension in 3D gives the true length, on a plane the user picked too', 
   await page.getByTestId('dim-plane-pick').click();
   await page.mouse.move(face!.x - 3, face!.y);
   await page.mouse.move(face!.x, face!.y);
-  await expect(page.getByTestId('work-plane')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('work-plane')).toBeVisible();
   await page.mouse.click(face!.x, face!.y);
-  await expect.poll(async () => (await state(page)).dimension.plane.kind, { timeout: 15_000 }).toBe('face');
+  await expect.poll(async () => (await state(page)).dimension.plane.kind).toBe('face');
   const { plane } = (await state(page)).dimension.plane;
   plane.normal.forEach((v: number, i: number) => expect(v).toBeCloseTo([1, 0, 0][i]!, 4));
 
@@ -213,7 +215,7 @@ test('a dimension in 3D gives the true length, on a plane the user picked too', 
   }
   await page.mouse.move(b!.x + 5, b!.y + 40);
   await page.mouse.click(b!.x + 5, b!.y + 40);
-  await expect(page.getByTestId('dimension')).toHaveCount(1, { timeout: 15_000 });
+  await expect(page.getByTestId('dimension')).toHaveCount(1);
   const { measurements, dimensions } = await state(page);
   const [d] = dimensions;
   expect(measurements[0].value).toBeCloseTo(Math.hypot(...d.a.map((v: number, i: number) => v - d.b[i])) * 1000, 0);
@@ -233,7 +235,7 @@ test('a dimension in 3D gives the true length, on a plane the user picked too', 
 });
 
 test('view ranges: above and below a floor, on a plan and in a view box, and the depth of a section', async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   await openArch(page);
   const heights = async () => {
     const { section } = await state(page);
@@ -299,7 +301,7 @@ test('view ranges: above and below a floor, on a plan and in a view box, and the
   await page.mouse.click(x - 100, y);
   await page.mouse.move(x + 90, y, { steps: 3 });
   await page.mouse.click(x + 100, y);
-  await expect(page.getByTestId('section-bar')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('section-bar')).toBeVisible();
   await page.getByTestId('section-view-depth').fill('2000');
   await page.getByTestId('section-view-depth').press('Enter');
   await expect.poll(async () => {
