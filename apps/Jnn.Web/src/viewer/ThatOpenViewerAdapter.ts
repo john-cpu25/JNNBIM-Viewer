@@ -1718,7 +1718,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
           // The same file may be reopened under another name; ids must follow the current model id.
           const jnnModel = {
-            ...withStoreyHeights(withModelId(cached.jnnModel, name), this.storeyShift(model, coordMatrix)),
+            ...withStoreyHeights(withModelId(cached.jnnModel, name), await this.storeyShift(model)),
             projectRotation,
           };
           this.modelsMap.set(name, { model, jnnModel });
@@ -1855,7 +1855,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         geometryLocalIds: geomIds,
         fileSize: buffer.byteLength,
       });
-      const jnnModel = { ...withStoreyHeights(parsedModel, this.storeyShift(model, coordMatrix)), projectRotation };
+      const jnnModel = { ...withStoreyHeights(parsedModel, await this.storeyShift(model)), projectRotation };
 
       // Yield after domain mapping
       await new Promise((r) => setTimeout(r, 0));
@@ -1928,8 +1928,12 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   /** Height of IFC elevation 0 in viewer coordinates: That Open moves models close to the origin. */
-  private storeyShift(model: FragmentsModel, coordination: THREE.Matrix4): number {
-    return coordination.elements[13]! + model.object.position.y;
+  private async storeyShift(model: FragmentsModel): Promise<number> {
+    // Not from getCoordinationMatrix(): while one caller waits for that matrix, the engine hands
+    // the others an unfinished one, all zeros. Files opened from the cache are quick enough to
+    // get it, and every storey then ended up far above the building.
+    const [, y] = await model.getCoordinates();
+    return y! + model.object.position.y;
   }
 
   removeModel(modelId: string): AdapterResult {

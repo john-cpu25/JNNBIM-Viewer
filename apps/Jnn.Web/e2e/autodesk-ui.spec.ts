@@ -447,3 +447,27 @@ test('flat views show the whole building, also from right in front of a wall', a
   await flat();
   await expect.poll(async () => Math.abs((await drawn()) - whole), { timeout: 40_000 }).toBeLessThan(whole * 0.03);
 });
+
+test('a file opened again, from the cache, has its storeys and plans at the same height', async ({ page }) => {
+  test.setTimeout(120_000);
+  const model = () =>
+    page.evaluate(() => {
+      const { storeys, projectRotation, elements } = (window.__jnn!.getState() as any).model;
+      return { storeys, projectRotation, elements: elements.length };
+    });
+  await openArch(page);
+  const fresh = await model();
+  await page.evaluate(() => (window.__jnn!.viewer as any).waitForCache?.());
+  await openArch(page);
+  expect(await model()).toEqual(fresh);
+
+  await page.keyboard.press('t');
+  await expect(page.getByTestId('plan-bar')).toBeVisible({ timeout: 20_000 });
+  const cut = await page.evaluate(() => {
+    const { section } = window.__jnn!.getState() as any;
+    const { min, max } = (window.__jnn!.viewer as any).getModelBounds().value;
+    return { at: section.max[2], low: min[2], high: max[2] };
+  });
+  expect(cut.at).toBeGreaterThan(cut.low);
+  expect(cut.at).toBeLessThan(cut.high);
+});
