@@ -140,6 +140,13 @@ export function getQuantity(el: JnnElement, name: string): QuantityValue | undef
   return el.quantities.find((q) => q.name === name);
 }
 
+/** Elements of a storey, which they name by its name or its id. `modelId` keeps to one of the open files. */
+export function elementsOfStorey(elements: readonly JnnElement[], storey: Pick<Storey, 'id' | 'name'>, modelId?: string): JnnElement[] {
+  return elements.filter(
+    (e) => ((storey.name && e.storey === storey.name) || e.storey === storey.id) && (modelId === undefined || e.modelId === modelId),
+  );
+}
+
 /** Short human mark (Revit "Mark" / IFC Tag) if the adapter provided one. */
 export function elementMark(el: JnnElement): string | null {
   for (const ps of el.properties) {

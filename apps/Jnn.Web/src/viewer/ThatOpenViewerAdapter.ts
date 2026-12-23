@@ -56,6 +56,7 @@ import {
   type MeasureItem,
   type MeasureSettings,
   type MeasureTool,
+  type SnapScene,
 } from './ViewerAdapter';
 import {
   baseMapping,
@@ -83,7 +84,8 @@ import {
 import { createGroundGrid, groundGridSpec } from './groundGrid';
 import { SectionGizmo, type HandleId } from './sectionGizmo';
 import { axisDragParam, clampBox, snapValue } from './sectionMath';
-import { convertMeasureValue } from '../lib/measure';
+import { convertMeasureValue, quantityPrecision } from '../lib/measure';
+import { clipEdge, cutPolygon } from './snap';
 
 // Global patch for WebIFC 0.0.78 StreamMeshes signature mismatch
 let webIfcPatched = false;
@@ -103,6 +105,29 @@ function patchWebIfcOnce() {
       return orig.call(this, modelID, expressIDs, meshCallback, ...args);
     }
   };
+}
+
+interface SnapItem {
+  edges: [Vec3, Vec3][];
+  /** `n · p = d` */
+  faces: { n: Vec3; d: number }[];
+}
+
+/** Pixels around the cursor where elements are looked for: a little less than the reach of a snap. */
+const SNAP_LOOKS = [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]] as const;
+
+/** The picker rounds normals to 8 bits, up to 0.3 degrees off. The face it hit has the exact one. */
+function exactNormal(item: SnapItem, point: Vec3, rough: Vec3): Vec3 {
+  let best = rough;
+  let closest = 0.99;
+  for (const { n, d } of item.faces) {
+    if (Math.abs(n[0] * point[0] + n[1] * point[1] + n[2] * point[2] - d) > 0.01) continue;
+    const same = n[0] * rough[0] + n[1] * rough[1] + n[2] * rough[2];
+    if (Math.abs(same) <= closest) continue;
+    closest = Math.abs(same);
+    best = same > 0 ? n : [-n[0], -n[1], -n[2]];
+  }
+  return best;
 }
 
 const THEME_COLORS = {
@@ -218,11 +243,13 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   private currentMeasureTool: MeasureTool | null = null;
   private measureSettings: MeasureSettings = structuredClone(DEFAULT_MEASURE_SETTINGS);
-  private lengthMeasurer: OBCF.LengthMeasurement | null = null;
   private angleMeasurer: OBCF.AngleMeasurement | null = null;
   private areaMeasurer: OBCF.AreaMeasurement | null = null;
-  private volumeMeasurer: OBCF.VolumeMeasurement | null = null;
-  private volumeCache = new Map<string, number>();
+  private screenshotOverlay: ((ctx: CanvasRenderingContext2D) => void) | null = null;
+  /** Edges and faces to snap to of the elements last near the cursor, as the section leaves them. */
+  private snapItems = new Map<string, Promise<SnapItem>>();
+  /** Keys of the elements around the cursor when it last rested. */
+  private snapNear: string[] = [];
   private currentTheme: 'light' | 'dark' = 'dark';
   private walkMode = false;
   private walkSpeed = 3.0;
@@ -906,9 +933,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       if (ev.key === 'Enter') {
         if (this.currentMeasureTool === 'area') {
           this.areaMeasurer?.endCreation();
-          this.emitMeasureChange();
-        } else if (this.currentMeasureTool === 'volume') {
-          this.volumeMeasurer?.endCreation();
           this.emitMeasureChange();
         }
         return;
@@ -1609,17 +1633,13 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         entry.model.dispose();
       }
       this.modelsMap.clear();
+      this.snapItems = new Map();
       this.propertiesCache.clear();
     }
-    this.lengthMeasurer?.dispose();
     this.angleMeasurer?.dispose();
     this.areaMeasurer?.dispose();
-    this.volumeMeasurer?.dispose();
-    this.volumeCache.clear();
-    this.lengthMeasurer = null;
     this.angleMeasurer = null;
     this.areaMeasurer = null;
-    this.volumeMeasurer = null;
     if (this.fragments) {
       this.fragments.core.baseCoordinates = null;
       this.fragments.baseCoordinationModel = '';
@@ -1684,6 +1704,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
               entry.model.dispose();
             }
             this.modelsMap.clear();
+            this.snapItems = new Map();
             this.propertiesCache.clear();
             if (this.fragments) {
               this.fragments.core.baseCoordinates = null;
@@ -1763,6 +1784,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           entry.model.dispose();
         }
         this.modelsMap.clear();
+        this.snapItems = new Map();
         this.propertiesCache.clear();
         if (this.fragments) {
           this.fragments.core.baseCoordinates = null;
@@ -1946,6 +1968,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
     entry.model.dispose();
     this.modelsMap.delete(modelId);
+    this.snapItems = new Map();
     if (this.fragments) {
       this.fragments.core.update(true);
     }
@@ -2309,20 +2332,109 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   screenToModel(clientX: number, clientY: number, z: number): Vec3 | null {
-    if (!this.world) return null;
-    const ndc = this.toNdc(clientX, clientY);
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(ndc, this.world.camera.three);
-    const { origin, direction } = raycaster.ray;
-    if (Math.abs(direction.y) < 1e-6) return null;
-    return toModel(origin.clone().addScaledVector(direction, (z - origin.y) / direction.y));
+    return this.screenToPlane(clientX, clientY, [0, 0, z], [0, 0, 1]);
   }
 
-  modelToScreen(point: Vec3): { x: number; y: number } | null {
+  screenToPlane(clientX: number, clientY: number, origin: Vec3, normal: Vec3): Vec3 | null {
+    if (!this.world) return null;
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(this.toNdc(clientX, clientY), this.world.camera.three);
+    const { ray } = raycaster;
+    const n = toThree(normal);
+    const facing = ray.direction.dot(n);
+    if (Math.abs(facing) < 1e-6) return null;
+    const t = toThree(origin).sub(ray.origin).dot(n) / facing;
+    // Behind a perspective camera. A flat view has no behind.
+    if (t < 0 && this.currentProjection === 'perspective') return null;
+    return toModel(ray.origin.clone().addScaledVector(ray.direction, t));
+  }
+
+  modelToScreen(point: Vec3): { x: number; y: number; depth: number; w: number } | null {
     const dom = this.world?.renderer?.three.domElement;
     if (!this.world || !dom) return null;
-    const v = toThree(point).project(this.world.camera.three);
-    return { x: ((v.x + 1) / 2) * dom.clientWidth, y: ((1 - v.y) / 2) * dom.clientHeight };
+    const camera = this.world.camera.three;
+    const v = toThree(point).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -v.z;
+    const flat = (camera as THREE.OrthographicCamera).isOrthographicCamera;
+    if (!flat && depth < 1e-3) return null;
+    v.applyMatrix4(camera.projectionMatrix);
+    return { x: ((v.x + 1) / 2) * dom.clientWidth, y: ((1 - v.y) / 2) * dom.clientHeight, depth, w: flat ? 1 : depth };
+  }
+
+  async snapSceneAt(clientX: number, clientY: number, around = true): Promise<SnapScene> {
+    const none: SnapScene = { hit: null, edges: [] };
+    if (!this.world || !this.components || this.modelsMap.size === 0) return none;
+    try {
+      const picker = this.components.get(OBC.FastModelPickers).get(this.world);
+      const near = new Map<string, SnapItem>();
+      let hit: SnapScene['hit'] = null;
+      if (!around) {
+        // A moment ago these were around it, so the mark does not flicker while the mouse moves along them.
+        for (const key of this.snapNear) {
+          const item = await this.snapItems.get(key);
+          if (item) near.set(key, item);
+        }
+      }
+      // Next to an outline the cursor is over what lies behind, so its surroundings count too.
+      for (const [dx, dy] of around ? SNAP_LOOKS : SNAP_LOOKS.slice(0, 1)) {
+        const pick = await picker.getFullPick(this.toNdc(clientX + dx, clientY + dy));
+        if (!pick || ![...this.modelsMap.values()].some((e) => e.model.modelId === pick.modelId)) continue;
+        const key = `${pick.modelId}:${pick.itemId}`;
+        const item = near.get(key) ?? (await this.snapItem(key, pick.modelId, pick.itemId));
+        near.set(key, item);
+        if (dx === 0 && dy === 0) {
+          const point = toModel(pick.point);
+          const normal = pick.normal && exactNormal(item, point, toModel(pick.normal));
+          hit = normal ? { point, normal } : { point };
+        }
+      }
+      if (around) this.snapNear = [...near.keys()];
+      return { hit, edges: [...near.values()].flatMap((i) => i.edges) };
+    } catch (err) {
+      console.warn('snapSceneAt failed:', err);
+      return none;
+    }
+  }
+
+  private snapItem(key: string, modelId: string, itemId: number): Promise<SnapItem> {
+    const known = this.snapItems.get(key);
+    if (known) return known;
+    const item = this.readSnapItem(modelId, itemId);
+    this.snapItems.set(key, item);
+    if (this.snapItems.size > 60) this.snapItems.delete(this.snapItems.keys().next().value!);
+    return item;
+  }
+
+  /** Faces and edges of one element as the section leaves them, and the outline where it is cut. */
+  private async readSnapItem(modelId: string, itemId: number): Promise<SnapItem> {
+    // The engine keeps the faces to itself; its public result is only the one nearest edge or corner.
+    const resolver = this.components!.get(OBC.SnapResolvers).get() as unknown as {
+      fetchItemSnapData(
+        modelId: string,
+        itemId: number,
+      ): Promise<{ faces: { points: ArrayLike<number>; normal: THREE.Vector3; d: number }[] } | null>;
+    };
+    const data = await resolver.fetchItemSnapData(modelId, itemId);
+    if (!data) return { edges: [], faces: [] };
+    const planes = this.clipPlanes.map((p) => ({ n: toModel(p.normal), d: p.constant }));
+    const out: [Vec3, Vec3][] = [];
+    const seen = new Set<string>();
+    const add = (edge: [Vec3, Vec3] | null) => {
+      if (!edge) return;
+      const ends = edge.map((p) => p.map((v) => Math.round(v * 1000)).join()).sort();
+      if (ends[0] === ends[1] || seen.has(ends.join('|'))) return;
+      seen.add(ends.join('|'));
+      out.push(edge);
+    };
+    for (const { points } of data.faces) {
+      const polygon: Vec3[] = [];
+      for (let i = 0; i + 2 < points.length; i += 3) polygon.push([points[i]!, -points[i + 2]!, points[i + 1]!]);
+      polygon.forEach((p, i) => add(clipEdge([p, polygon[(i + 1) % polygon.length]!], planes)));
+      planes.forEach((plane, k) => {
+        for (const edge of cutPolygon(polygon, plane)) add(clipEdge(edge, planes.filter((_, other) => other !== k)));
+      });
+    }
+    return { edges: out, faces: data.faces.map((f) => ({ n: toModel(f.normal), d: f.d })) };
   }
 
   projectToScreen(id: string): AdapterResult<{ x: number; y: number; onScreen: boolean }> {
@@ -2544,6 +2656,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         if (
           spec.axis === this.currentSection.axis &&
           spec.flipped === this.currentSection.flipped &&
+          spec.depth === this.currentSection.depth &&
           Math.abs(spec.offset - this.currentSection.offset) < 1e-6
         ) {
           return okVoid;
@@ -2576,13 +2689,12 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
 
     this.clearSectionCaps();
+    this.snapItems = new Map();
 
     if (!spec) {
       this.clipPlanes = [];
-      this.lengthMeasurer?.applyPlanesVisibility([]);
       this.angleMeasurer?.applyPlanesVisibility([]);
       this.areaMeasurer?.applyPlanesVisibility([]);
-      this.volumeMeasurer?.applyPlanesVisibility([]);
       if (this.world?.renderer?.three) {
         this.world.renderer.three.clippingPlanes = [];
       }
@@ -2612,6 +2724,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       const modelOffset = spec.flipped ? -spec.offset : spec.offset;
       const normalThree = turnedToThree(modelNormal as Vec3, rotation);
       threePlanes = [new THREE.Plane(normalThree, modelOffset)];
+      if (spec.depth) threePlanes.push(new THREE.Plane(normalThree.clone().negate(), spec.depth - modelOffset));
     } else {
       for (let i = 0; i < 3; i++) {
         if (spec.min[i]! >= spec.max[i]!) return fail('invalid-argument', 'Section box min must be < max.');
@@ -2634,10 +2747,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
 
     this.clipPlanes = threePlanes;
-    this.lengthMeasurer?.applyPlanesVisibility(this.clipPlanes);
     this.angleMeasurer?.applyPlanesVisibility(this.clipPlanes);
     this.areaMeasurer?.applyPlanesVisibility(this.clipPlanes);
-    this.volumeMeasurer?.applyPlanesVisibility(this.clipPlanes);
 
     if (this.world?.renderer?.three) {
       this.world.renderer.three.clippingPlanes = this.clipPlanes;
@@ -2724,9 +2835,13 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return okVoid;
   }
 
-  isPointClipped(p: Vec3): boolean {
+  isPointClipped(p: Vec3, tolerance = 1e-6): boolean {
     const v = toThree(p);
-    return this.clipPlanes.some((pl) => pl.distanceToPoint(v) < -1e-6);
+    return this.clipPlanes.some((pl) => pl.distanceToPoint(v) < -tolerance);
+  }
+
+  setScreenshotOverlay(paint: ((ctx: CanvasRenderingContext2D) => void) | null): void {
+    this.screenshotOverlay = paint;
   }
 
   private buildSectionHelper(spec: SectionSpec, b: Bounds): THREE.Object3D {
@@ -2782,6 +2897,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     );
     outline.raycast = () => {};
     obj.add(fill, outline);
+    if (spec.depth) {
+      const far = new THREE.LineSegments(outline.geometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.5 }));
+      // Undoes the turn of the plane, to move along the section's own axis.
+      const step = toThree([spec.axis === 'x' ? 1 : 0, spec.axis === 'y' ? 1 : 0, spec.axis === 'z' ? 1 : 0]);
+      far.position.copy(step.multiplyScalar(spec.flipped ? spec.depth : -spec.depth).applyQuaternion(obj.quaternion.clone().invert()));
+      far.raycast = () => {};
+      obj.add(far);
+    }
     group.add(obj);
     return group;
   }
@@ -2827,8 +2950,10 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
             this.sectionGizmo.updateScale(this.world.camera.three, h);
           }
         }
-      } else if (targetSpec.kind === 'plane' && this.clipPlanes.length === 1) {
-        this.clipPlanes[0]!.constant = targetSpec.flipped ? -targetSpec.offset : targetSpec.offset;
+      } else if (targetSpec.kind === 'plane' && this.clipPlanes.length === (targetSpec.depth ? 2 : 1)) {
+        const at = targetSpec.flipped ? -targetSpec.offset : targetSpec.offset;
+        this.clipPlanes[0]!.constant = at;
+        if (targetSpec.depth) this.clipPlanes[1]!.constant = targetSpec.depth - at;
         const bounds = this.boundsIn(targetSpec.rotation) ?? { min: [-25, -25, -10], max: [25, 25, 25] };
         if (this.sectionHelper && this.sectionHelper.children[0]) {
           const c = boundsCenter(bounds);
@@ -2970,36 +3095,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return okVoid;
   }
 
-  private getOrCreateLengthMeasurer(): OBCF.LengthMeasurement | null {
-    if (!this.components || !this.world) return null;
-    if (!this.lengthMeasurer) {
-      this.lengthMeasurer = this.components.get(OBCF.LengthMeasurement);
-      this.lengthMeasurer.world = this.world;
-      this.lengthMeasurer.enabled = false;
-      this.lengthMeasurer.units = this.measureSettings.unit;
-      this.lengthMeasurer.rounding = this.measureSettings.precision;
-      this.applySnappingsTo(this.lengthMeasurer);
-      this.lengthMeasurer.list.onItemAdded.add((line: any) => {
-        if (line) {
-          line.units = this.measureSettings.unit;
-          line.rounding = this.measureSettings.precision;
-        }
-        if (this.lengthMeasurer?.lines) {
-          for (const dimLine of this.lengthMeasurer.lines) {
-            dimLine.units = this.measureSettings.unit;
-            dimLine.rounding = this.measureSettings.precision;
-            (dimLine as any).updateLabel?.();
-          }
-        }
-        this.emitMeasureChange();
-      });
-      this.lengthMeasurer.list.onItemDeleted.add(() => this.emitMeasureChange());
-      this.lengthMeasurer.list.onCleared.add(() => this.emitMeasureChange());
-      this.lengthMeasurer.applyPlanesVisibility(this.clipPlanes);
-    }
-    return this.lengthMeasurer;
-  }
-
   private getOrCreateAngleMeasurer(): OBCF.AngleMeasurement | null {
     if (!this.components || !this.world) return null;
     if (!this.angleMeasurer) {
@@ -3022,9 +3117,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.areaMeasurer = this.components.get(OBCF.AreaMeasurement);
       this.areaMeasurer.world = this.world;
       this.areaMeasurer.enabled = false;
-      const areaUnit = this.measureSettings.unit === 'mm' ? 'mm2' : this.measureSettings.unit === 'cm' ? 'cm2' : 'm2';
-      this.areaMeasurer.units = areaUnit;
-      this.areaMeasurer.rounding = this.measureSettings.precision;
+      this.areaMeasurer.units = 'm2';
+      this.areaMeasurer.rounding = quantityPrecision(this.measureSettings.precision);
       this.applySnappingsTo(this.areaMeasurer);
       this.areaMeasurer.list.onItemAdded.add(() => this.emitMeasureChange());
       this.areaMeasurer.list.onItemDeleted.add(() => this.emitMeasureChange());
@@ -3032,41 +3126,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.areaMeasurer.applyPlanesVisibility(this.clipPlanes);
     }
     return this.areaMeasurer;
-  }
-
-  private getOrCreateVolumeMeasurer(): OBCF.VolumeMeasurement | null {
-    if (!this.components || !this.world) return null;
-    if (!this.volumeMeasurer) {
-      this.volumeMeasurer = this.components.get(OBCF.VolumeMeasurement);
-      this.volumeMeasurer.world = this.world;
-      this.volumeMeasurer.enabled = false;
-      const volUnit = this.measureSettings.unit === 'mm' ? 'mm3' : this.measureSettings.unit === 'cm' ? 'cm3' : 'm3';
-      this.volumeMeasurer.units = volUnit;
-      this.volumeMeasurer.rounding = this.measureSettings.precision;
-      this.volumeMeasurer.list.onItemAdded.add(async (vol: any) => {
-        try {
-          if (typeof vol?.getRawValue === 'function') {
-            const rawM3 = await vol.getRawValue();
-            this.volumeCache.set(vol.id, rawM3);
-          } else if (typeof vol?.value === 'number') {
-            this.volumeCache.set(vol.id, vol.value);
-          }
-        } catch (err) {
-          console.warn('[VolumeMeasurement] Failed to calculate volume:', err);
-        }
-        this.emitMeasureChange();
-      });
-      this.volumeMeasurer.list.onItemDeleted.add((vol: any) => {
-        if (vol?.id) this.volumeCache.delete(vol.id);
-        this.emitMeasureChange();
-      });
-      this.volumeMeasurer.list.onCleared.add(() => {
-        this.volumeCache.clear();
-        this.emitMeasureChange();
-      });
-      this.volumeMeasurer.applyPlanesVisibility(this.clipPlanes);
-    }
-    return this.volumeMeasurer;
   }
 
   private applySnappingsTo(measurer: OBCF.Measurement<any, any>): void {
@@ -3077,17 +3136,13 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     measurer.snappings = snappings;
   }
 
-  private get currentMeasurer(): (OBCF.LengthMeasurement | OBCF.AngleMeasurement | OBCF.AreaMeasurement | OBCF.VolumeMeasurement) | null {
+  /** The engine's own tool. Dimensions and quantities are drawn and kept by the app. */
+  private get currentMeasurer(): OBCF.AngleMeasurement | OBCF.AreaMeasurement | null {
     switch (this.currentMeasureTool) {
-      case 'length':
-      case 'edge':
-        return this.getOrCreateLengthMeasurer();
       case 'angle':
         return this.getOrCreateAngleMeasurer();
       case 'area':
         return this.getOrCreateAreaMeasurer();
-      case 'volume':
-        return this.getOrCreateVolumeMeasurer();
       default:
         return null;
     }
@@ -3095,19 +3150,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   private getMeasureItems(): MeasureItem[] {
     const items: MeasureItem[] = [];
-    if (this.lengthMeasurer) {
-      for (const line of this.lengthMeasurer.list) {
-        const rawDistM = typeof line.distance === 'function' ? line.distance() : Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y, line.end.z - line.start.z);
-        const { value, unit } = convertMeasureValue(rawDistM, (line as any)._mode === 'edge' ? 'edge' : 'length', this.measureSettings.unit, this.measureSettings.precision);
-        items.push({
-          id: line.id,
-          tool: (line as any)._mode === 'edge' ? 'edge' : 'length',
-          value,
-          unit,
-          points: [toModel(line.start), toModel(line.end)],
-        });
-      }
-    }
     if (this.angleMeasurer) {
       for (const angle of this.angleMeasurer.list) {
         const rawRad = typeof angle.rawValue === 'number' ? angle.rawValue : ((angle.value ?? 0) * Math.PI) / 180;
@@ -3134,19 +3176,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         });
       }
     }
-    if (this.volumeMeasurer) {
-      for (const vol of this.volumeMeasurer.list) {
-        const rawVolM3 = this.volumeCache.get(vol.id) ?? 0;
-        const { value, unit } = convertMeasureValue(rawVolM3, 'volume', this.measureSettings.unit, this.measureSettings.precision);
-        items.push({
-          id: vol.id,
-          tool: 'volume',
-          value,
-          unit,
-          points: [],
-        });
-      }
-    }
     return items;
   }
 
@@ -3155,29 +3184,15 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   setMeasureTool(tool: MeasureTool | null): AdapterResult {
-    if (this.lengthMeasurer) this.lengthMeasurer.enabled = false;
     if (this.angleMeasurer) this.angleMeasurer.enabled = false;
     if (this.areaMeasurer) this.areaMeasurer.enabled = false;
-    if (this.volumeMeasurer) this.volumeMeasurer.enabled = false;
 
     this.currentMeasureTool = tool;
     if (!tool) {
       return okVoid;
     }
 
-    if (tool === 'length') {
-      const m = this.getOrCreateLengthMeasurer();
-      if (m) {
-        m.mode = 'free';
-        m.enabled = true;
-      }
-    } else if (tool === 'edge') {
-      const m = this.getOrCreateLengthMeasurer();
-      if (m) {
-        m.mode = 'edge';
-        m.enabled = true;
-      }
-    } else if (tool === 'angle') {
+    if (tool === 'angle') {
       const m = this.getOrCreateAngleMeasurer();
       if (m) {
         m.mode = 'free';
@@ -3189,11 +3204,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         m.mode = 'free';
         m.enabled = true;
       }
-    } else if (tool === 'volume') {
-      const m = this.getOrCreateVolumeMeasurer();
-      if (m) {
-        m.enabled = true;
-      }
     }
 
     return okVoid;
@@ -3201,29 +3211,11 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   setMeasureSettings(s: MeasureSettings): AdapterResult {
     this.measureSettings = structuredClone(s);
-    if (this.lengthMeasurer) {
-      this.lengthMeasurer.units = s.unit;
-      this.lengthMeasurer.rounding = s.precision;
-      for (const line of this.lengthMeasurer.list) {
-        line.units = s.unit;
-        line.rounding = s.precision;
-      }
-      if (this.lengthMeasurer.lines) {
-        for (const dimLine of this.lengthMeasurer.lines) {
-          dimLine.units = s.unit;
-          dimLine.rounding = s.precision;
-          (dimLine as any).updateLabel?.();
-        }
-      }
-      this.applySnappingsTo(this.lengthMeasurer);
-    }
     if (this.areaMeasurer) {
-      const areaUnit = s.unit === 'mm' ? 'mm2' : s.unit === 'cm' ? 'cm2' : 'm2';
-      this.areaMeasurer.units = areaUnit;
-      this.areaMeasurer.rounding = s.precision;
+      this.areaMeasurer.rounding = quantityPrecision(s.precision);
       for (const a of this.areaMeasurer.list) {
-        a.units = areaUnit;
-        a.rounding = s.precision;
+        a.units = 'm2';
+        a.rounding = quantityPrecision(s.precision);
       }
       this.applySnappingsTo(this.areaMeasurer);
     }
@@ -3234,38 +3226,18 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
       this.applySnappingsTo(this.angleMeasurer);
     }
-    if (this.volumeMeasurer) {
-      const volUnit = s.unit === 'mm' ? 'mm3' : s.unit === 'cm' ? 'cm3' : 'm3';
-      this.volumeMeasurer.units = volUnit;
-      this.volumeMeasurer.rounding = s.precision;
-      for (const v of this.volumeMeasurer.list) {
-        v.units = volUnit;
-        v.rounding = s.precision;
-      }
-    }
     this.emitMeasureChange();
     return okVoid;
   }
 
   clearMeasurements(): AdapterResult {
-    this.lengthMeasurer?.list.clear();
     this.angleMeasurer?.list.clear();
     this.areaMeasurer?.list.clear();
-    this.volumeMeasurer?.list.clear();
-    this.volumeCache.clear();
     this.emitMeasureChange();
     return okVoid;
   }
 
   deleteMeasurement(id: string): AdapterResult {
-    if (this.lengthMeasurer) {
-      const line = [...this.lengthMeasurer.list].find((l) => l.id === id);
-      if (line) {
-        this.lengthMeasurer.list.delete(line);
-        this.emitMeasureChange();
-        return okVoid;
-      }
-    }
     if (this.angleMeasurer) {
       const a = [...this.angleMeasurer.list].find((m) => m.id === id);
       if (a) {
@@ -3282,37 +3254,19 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         return okVoid;
       }
     }
-    if (this.volumeMeasurer) {
-      const v = [...this.volumeMeasurer.list].find((m) => m.id === id);
-      if (v) {
-        this.volumeMeasurer.list.delete(v);
-        this.volumeCache.delete(id);
-        this.emitMeasureChange();
-        return okVoid;
-      }
-    }
     return fail('not-found', `Measurement with id ${id} not found.`);
   }
 
   setMeasurementsVisible(visible: boolean): AdapterResult {
-    if (this.lengthMeasurer) this.lengthMeasurer.visible = visible;
     if (this.angleMeasurer) this.angleMeasurer.visible = visible;
     if (this.areaMeasurer) this.areaMeasurer.visible = visible;
-    if (this.volumeMeasurer) this.volumeMeasurer.visible = visible;
     return okVoid;
   }
 
   cancelMeasureCreation(): boolean {
     if (!this.currentMeasureTool) return false;
 
-    if (this.currentMeasureTool === 'length' || this.currentMeasureTool === 'edge') {
-      const m = this.lengthMeasurer as any;
-      if (m && (m.isDragging || m._temp?.dimension)) {
-        m.cancelCreation();
-        this.emitMeasureChange();
-        return true;
-      }
-    } else if (this.currentMeasureTool === 'area') {
+    if (this.currentMeasureTool === 'area') {
       const m = this.areaMeasurer as any;
       if (m && (m._temp?.isDragging || (m._temp?.area?.points?.size ?? 0) > 0)) {
         m.cancelCreation();
@@ -3322,13 +3276,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     } else if (this.currentMeasureTool === 'angle') {
       const m = this.angleMeasurer as any;
       if (m && (m._temp?.clickCount > 0 || m._temp?.firstPreview || m._temp?.anglePreview)) {
-        m.cancelCreation();
-        this.emitMeasureChange();
-        return true;
-      }
-    } else if (this.currentMeasureTool === 'volume') {
-      const m = this.volumeMeasurer as any;
-      if (m && m._temp?.preview) {
         m.cancelCreation();
         this.emitMeasureChange();
         return true;
@@ -3585,9 +3532,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           m.updatePreviewLine();
         }
         await m.create();
-        if (this.currentMeasureTool === 'volume') {
-          m.endCreation?.();
-        }
         this.emitMeasureChange();
       }
       return;
@@ -3765,21 +3709,19 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     const dom = this.world.renderer.three.domElement;
     const mime = options?.mimeType || 'image/png';
     const quality = options?.quality ?? 0.92;
-    if (!options?.maxWidth && !options?.maxHeight) {
-      return dom.toDataURL(mime, quality);
-    }
-    const maxW = options.maxWidth || dom.width;
-    const maxH = options.maxHeight || dom.height;
-    const scale = Math.min(maxW / dom.width, maxH / dom.height, 1);
-    const w = Math.max(1, Math.round(dom.width * scale));
-    const h = Math.max(1, Math.round(dom.height * scale));
-    const thumb = document.createElement('canvas');
-    thumb.width = w;
-    thumb.height = h;
-    const ctx = thumb.getContext('2d');
+    const scale = Math.min((options?.maxWidth || dom.width) / dom.width, (options?.maxHeight || dom.height) / dom.height, 1);
+    if (scale === 1 && !this.screenshotOverlay) return dom.toDataURL(mime, quality);
+    const picture = document.createElement('canvas');
+    picture.width = Math.max(1, Math.round(dom.width * scale));
+    picture.height = Math.max(1, Math.round(dom.height * scale));
+    const ctx = picture.getContext('2d');
     if (!ctx) return dom.toDataURL(mime, quality);
-    ctx.drawImage(dom, 0, 0, w, h);
-    return thumb.toDataURL(mime, quality);
+    ctx.drawImage(dom, 0, 0, picture.width, picture.height);
+    if (this.screenshotOverlay) {
+      ctx.scale(picture.width / (dom.clientWidth || picture.width), picture.height / (dom.clientHeight || picture.height));
+      this.screenshotOverlay(ctx);
+    }
+    return picture.toDataURL(mime, quality);
   }
 
   on<K extends keyof ViewerEvents>(event: K, handler: (payload: ViewerEvents[K]) => void): () => void {

@@ -120,6 +120,8 @@ export type SectionSpec =
       offset: number;
       /** false: keep the side with coordinates below `offset`. */
       flipped: boolean;
+      /** How far past the plane is shown, metres. Left out: to the end of the model. */
+      depth?: number;
       rotation?: number;
     }
   | { kind: 'box'; min: Vec3; max: Vec3; rotation?: number };
@@ -167,13 +169,24 @@ export interface MeasureSettings {
     vertex: boolean;
     edge: boolean;
     face: boolean;
+    /** Middle of an edge. On unless false. */
+    middle?: boolean;
+    /** Second point square to the edge under the cursor. On unless false. */
+    perpendicular?: boolean;
   };
+}
+
+/** What a dimension can catch on under the cursor. */
+export interface SnapScene {
+  hit: { point: Vec3; normal?: Vec3 } | null;
+  /** Edges of the elements there, as the section leaves them, with the outline of the cut. */
+  edges: [Vec3, Vec3][];
 }
 
 export const DEFAULT_MEASURE_SETTINGS: MeasureSettings = {
   unit: 'mm',
   precision: 1,
-  snap: { vertex: true, edge: true, face: false },
+  snap: { vertex: true, edge: true, face: true, middle: true, perpendicular: true },
 };
 
 export interface MeasureItem {
@@ -182,6 +195,8 @@ export interface MeasureItem {
   value: number;
   unit: string;
   points: Vec3[];
+  /** What was measured, for quantities. */
+  label?: string;
 }
 
 export interface ViewerEvents {
@@ -270,8 +285,17 @@ export interface ViewerAdapter {
   lookFrom?(direction: Vec3, options?: { stayFlat?: boolean }): AdapterResult;
   /** Point at height `z` under a client pixel. */
   screenToModel?(clientX: number, clientY: number, z: number): Vec3 | null;
-  /** Pixel of a point, relative to the container. */
-  modelToScreen?(point: Vec3): { x: number; y: number } | null;
+  /** Point of a plane under a client pixel. */
+  screenToPlane?(clientX: number, clientY: number, origin: Vec3, normal: Vec3): Vec3 | null;
+  /**
+   * Pixel of a point, relative to the container, and how far in front of the camera it is.
+   * Null behind the camera.
+   */
+  modelToScreen?(point: Vec3): { x: number; y: number; depth: number; w: number } | null;
+  /** Edges to snap to under a client pixel; `around` also of the elements next to it, which takes longer. */
+  snapSceneAt?(clientX: number, clientY: number, around?: boolean): Promise<SnapScene>;
+  /** True when a section takes a point away. */
+  isPointClipped?(point: Vec3, tolerance?: number): boolean;
   /** Prepare camera controls for an orbit gesture (e.g. ViewCube drag). Sets orbit point to selection center if active. */
   beginOrbit?(): AdapterResult | void;
 
@@ -306,6 +330,9 @@ export interface ViewerAdapter {
     maxWidth?: number;
     maxHeight?: number;
   }): Promise<string | null>;
+
+  /** Draws notes over screenshots; they are not part of the 3D scene. Coordinates in CSS pixels. */
+  setScreenshotOverlay?(paint: ((ctx: CanvasRenderingContext2D) => void) | null): void;
 
   /** Screen-space position (CSS px, relative to the container) of an element's centre. */
   projectToScreen(id: string): AdapterResult<{ x: number; y: number; onScreen: boolean }>;

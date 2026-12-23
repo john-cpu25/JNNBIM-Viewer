@@ -2,13 +2,14 @@ import { FlipHorizontal2, Map as MapIcon, ScanEye, Scissors, X } from 'lucide-re
 import { useApp } from '../state/AppContext';
 import { runCommand } from '../lib/commands';
 import { useTranslation } from '../i18n';
+import { MmInput } from './MmInput';
 import { IconButton } from './ui';
 
 /** Controls of a section drawn on a plan. */
 export function SectionBar({ onLookStraight }: { onLookStraight: () => void }) {
   const { state, dispatch, viewer } = useApp();
   const { t } = useTranslation();
-  const { from, to } = state.sectionView!;
+  const { from, to, depth } = state.sectionView!;
   return (
     <div
       data-testid="section-bar"
@@ -19,6 +20,20 @@ export function SectionBar({ onLookStraight }: { onLookStraight: () => void }) {
       <span className="hidden pr-1 font-mono text-[11px] whitespace-nowrap text-muted sm:inline">
         {Math.hypot(to[0] - from[0], to[1] - from[1]).toFixed(2)} m
       </span>
+      <label className="flex items-center gap-1 pr-1 whitespace-nowrap text-muted">
+        <span className="hidden sm:inline">{t('sectionView.depth')}</span>
+        <MmInput
+          testId="section-view-depth"
+          label={t('sectionView.depthTitle')}
+          placeholder={t('sectionView.depthAll')}
+          value={depth}
+          onCommit={(v) => {
+            if (v !== null && v < 0.05) return false;
+            dispatch({ type: 'setSectionDepth', depth: v });
+          }}
+        />
+        mm
+      </label>
       <IconButton
         icon={FlipHorizontal2}
         label={t('sectionView.flip')}

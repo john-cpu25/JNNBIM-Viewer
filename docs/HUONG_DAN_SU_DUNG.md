@@ -109,11 +109,12 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 
 ### 2.2b. Chế độ Mặt bằng phẳng (phím `T`)
 - Nhìn thẳng từ trên xuống bằng phép chiếu song song: **không có phối cảnh**, không bị xoay. Kéo chuột trái / giữa / phải đều là di chuyển, cuộn để phóng to theo con trỏ.
-- Thanh phía trên: chọn tầng (hoặc mũi tên lên / xuống tầng kề), nhập **chiều cao cắt** so với sàn (mặc định 1,2 m). Tường, cột bị cắt được tô đậm; phần nhìn thấy kéo xuống 1,5 m dưới cốt tầng.
+- Thanh phía trên: chọn tầng (hoặc mũi tên lên / xuống tầng kề), nhập **vùng nhìn** tính từ sàn tầng, bằng mm: **Trên** (mặt phẳng cắt, mặc định 1200) và **Dưới** (nhìn xuống bao sâu, mặc định 1500). Nút bên cạnh có sẵn **Trên 2000**, **Dưới 2000**, **Trên và dưới 2000**. Tường, cột bị cắt được tô đậm.
+- **Nhìn kết cấu dưới sàn:** nhập số âm vào ô **Trên**, ví dụ `-400`, để cắt thấp hơn sàn 400 mm. App nhớ vùng nhìn cho lần sau.
 - **Hướng Bắc:** File xuất từ Revit theo *Shared Coordinates* bị xoay theo Bắc thực, nên nhà nằm nghiêng. Mặt bằng mặc định đặt thẳng theo **Bắc dự án**; bấm nút hướng Bắc trên thanh để chuyển sang **Bắc thực**. Mũi tên trên nút luôn chỉ Bắc thực.
 - Chọn cấu kiện, đo kích thước, lưu góc nhìn và chụp ảnh vẫn dùng được.
 - **Vẽ mặt cắt (phím `S` khi đang ở mặt bằng):** Bấm 2 điểm để vẽ đường cắt. Đường tự bắt theo trục nhà (0° / 45° / 90°), giữ `Alt` để vẽ góc tự do, `Esc` để hủy. Mũi tên ở hai đầu chỉ hướng nhìn: vẽ từ trái sang phải thì nhìn lên phía trên mặt bằng, như Revit.
-- App mở ngay hình cắt phẳng, rộng bằng đường vừa vẽ. Thanh phía trên có nút **đảo hướng nhìn**, **nhìn thẳng** (sau khi đã xoay), **Về mặt bằng** (hoặc phím `T`) để về đúng chỗ đang xem, và **✕** để về góc nhìn 3D ban đầu.
+- App mở ngay hình cắt phẳng, rộng bằng đường vừa vẽ. Thanh phía trên có ô **Nhìn sâu** (mm tính từ đường cắt, để trống là nhìn hết nhà), nút **đảo hướng nhìn**, **nhìn thẳng** (sau khi đã xoay), **Về mặt bằng** (hoặc phím `T`) để về đúng chỗ đang xem, và **✕** để về góc nhìn 3D ban đầu.
 - Bấm `T` lần nữa hoặc nút **✕** để về đúng góc nhìn 3D và mặt cắt trước đó.
 
 ### 2.3. Hộp Cắt 3D & Mặt Cắt Phẳng Nâng Cấp (Mốc 4)
@@ -121,6 +122,8 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - **Cắt nhanh:** Nút mũi tên cạnh hai nút mặt cắt trên thanh công cụ: mặt phẳng X / Y / Z, cắt theo mặt cấu kiện, hộp cắt toàn mô hình, hộp cắt quanh vùng chọn, bỏ mặt cắt.
 - **Cắt theo trục nhà:** Mặt cắt X / Y, hộp cắt và lưới nền chạy song song với tường. Số X / Y trong bảng mặt cắt đo theo trục nhà, nên khác tọa độ trong file nếu file bị xoay. Góc nhìn đã lưu trước đây vẫn giữ mặt cắt cũ.
 - **Hộp cắt nhỏ (phím `C`):** Bấm vào một điểm trên mô hình, app cắt một hộp nhỏ quanh điểm đó và phóng tới. Đổi cỡ 2 / 4 / 6 / 10 m ngay trên bảng, bấm **Đặt chỗ khác** để chuyển vị trí, hoặc kéo tay nắm để chỉnh từng mặt.
+- **View box theo tầng:** Chọn trong menu **Cắt nhanh**. App cắt hộp trùm cả mặt bằng nhà quanh một tầng. Trên bảng: chọn tầng, bấm **Cả tầng**, **Trên 2000**, **Dưới 2000** hoặc **± 2000**, hay tự nhập số mm trên / dưới sàn.
+- **Vùng nhìn từ mặt cắt:** Với mặt phẳng X / Y / Z, nhập số mm muốn nhìn thấy tính từ mặt cắt (hoặc bấm 1000 / 2000 / 5000; mặt phẳng Z có **Trên 2000** và **Dưới 2000**). Để trống là nhìn hết nhà.
 - **Bảng mặt cắt gọn:** Danh sách tầng nằm trong một ô chọn; nút mũi tên trên tiêu đề thu bảng lại còn một dòng.
 - **Bảng Nhập Số Chính Xác:** Bảng điều khiển Section cho phép nhập số chính xác tọa độ Min/Max theo mét cho cả 3 trục X, Y, Z và điều chỉnh qua thanh trượt dải kép (RangePair).
 - **Cắt theo Tầng (Storey Crop):** Menu thả xuống danh sách tầng cho phép cắt nhanh mặt bằng ở độ cao 1.2m phía trên sàn tầng được chọn.
@@ -227,7 +230,7 @@ Chuyển sang tab **"Rules"** ở thanh bên phải để truy cập bảng ki�
 - **Phím tắt Ctrl + A:** Chọn tức thì tất cả các cấu kiện đang hiển thị trong khung nhìn (tự động loại trừ các cấu kiện đã bị ẩn hoặc bị mặt cắt Section cắt bỏ).
 - **Phím Ctrl + Click:** Thêm hoặc bớt từng cấu kiện vào vùng chọn hiện thời. Hỗ trợ thao tác đồng bộ trực tiếp trên không gian 3D lẫn trên Cây mô hình Explorer.
 - **Huy hiệu số lượng chọn (Selection Badge):** Hiển thị trực quan số cấu kiện đang được chọn trên thanh công cụ Toolbar kèm nút hủy chọn nhanh (`Esc`).
-- **Tổng hợp khối lượng tự động:** Bảng thuộc tính bên phải tự động tính toán tổng số lượng, chiều dài, diện tích và thể tích của tất cả cấu kiện đang được chọn.
+- **Tổng hợp khối lượng tự động:** Bảng thuộc tính bên phải tính thể tích, diện tích sàn và bảng chi tiết theo loại cho mọi cấu kiện đang chọn. Bấm vào tên tầng trên cây mô hình là có ngay khối lượng cả tầng.
 
 ### 8.2. Kéo khung chọn vùng (Window & Crossing Selection)
 Thao tác rê chuột kéo khung trên nền mô hình 3D theo chuẩn CAD/BIM chuyên nghiệp:
@@ -245,16 +248,26 @@ Thao tác rê chuột kéo khung trên nền mô hình 3D theo chuẩn CAD/BIM c
 
 ### 9.1. Bảng công cụ Đo đạc (MeasurePanel)
 Nhấn phím tắt **`M`** hoặc nhấp vào biểu tượng chiếc thước kẻ (**Ruler**) trên Toolbar để mở bảng điều khiển đo lường:
-- **Đo khoảng cách (Distance):** Nhấp chuột chọn 2 điểm bất kỳ trên bề mặt mô hình để đo khoảng cách thực theo tọa độ không gian 3D.
-- **Đo theo cạnh (Edge):** Tự động nhận diện và đo chiều dài đoạn thẳng/cạnh cấu kiện.
+- **Dim:** Ghi kích thước như Revit: bấm điểm hoặc cạnh thứ nhất, bấm điểm hoặc cạnh thứ hai, rồi đưa chuột ra chỗ đặt đường dim và bấm lần ba. Dim có đường gióng, gạch chéo hai đầu và số nằm dọc theo đường dim.
+- **Cạnh (Edge):** Bấm vào một cạnh rồi đặt đường dim để có chiều dài cạnh đó.
 - **Đo góc (Angle):** Đo góc hợp bởi các đường thẳng hoặc giữa hai mặt phẳng cấu kiện.
-- **Đo diện tích (Area):** Nhấp tuần tự các đỉnh của đa giác cần đo, nhấn phím **Enter** để hoàn tất và xem diện tích bề mặt.
-- **Đo thể tích (Volume):** Tính toán thể tích bao của cấu kiện hoặc khu vực lựa chọn.
+- **Diện tích (Area):** **Cả tầng** lấy diện tích sàn của tầng, chỗ sàn chồng nhau chỉ tính một lần và đã trừ lỗ mở. **Cấu kiện** lấy mặt lớn nhất của cấu kiện. **Vẽ vùng**: bấm các đỉnh của đa giác, **Enter** để kết thúc.
+- **Thể tích (Volume):** **Cả tầng** hoặc **Cấu kiện**. Với cả tầng, bấm một cấu kiện bất kỳ của tầng đó hoặc chọn tầng trong danh sách. Mũi tên cạnh kết quả mở bảng chi tiết theo loại cấu kiện.
+
+Diện tích và thể tích luôn tính bằng m² và m³, từ hình khối trong file IFC. Khi mở nhiều file, bấm vào cấu kiện chỉ lấy tầng của file chứa nó, nên tường trong bản shop drawing không bị cộng hai lần.
+
+### 9.1b. Mặt phẳng dim, kiểu dim và dim chuỗi
+- **Mặt phẳng dim:** Ở mặt bằng và mặt cắt, dim nằm trên chính bản vẽ đang mở. Trong 3D có ba cách: **Tự động** (mặt đang nhìn thẳng, hoặc mặt phẳng của nhà đi qua hai điểm), **Chọn mặt** (bấm vào một mặt cấu kiện) và **Theo tầng**. Lưới màu cam cho thấy mặt phẳng đang chọn.
+- **Thẳng hàng / Ngang, đứng:** Đo theo đường nối hai điểm, hoặc theo phương ngang / đứng của nhà tùy chỗ đặt đường dim.
+- **Dim chuỗi:** Bấm tiếp các điểm sau trên cùng một đường dim, `Esc` để kết thúc.
+- Đường dim tự bắt thẳng hàng với dim đã có gần đó. Dim có trong ảnh chụp màn hình, ảnh góc nhìn đã lưu và báo cáo. Dim không lưu lại khi tải lại trang.
 
 ### 9.2. Bắt điểm thông minh & Tùy chọn hiển thị
 - **Chế độ bắt điểm (Snapping):** Bật/tắt linh hoạt các chế độ bắt điểm:
   - **Đỉnh (Vertex):** Bắt chính xác vào các góc, đỉnh hình học của cấu kiện.
-  - **Cạnh (Edge):** Bắt vào tim hoặc mép các cạnh thẳng.
+  - **Trung điểm:** Bắt vào giữa cạnh.
+  - **Vuông góc:** Khi đã có điểm đầu, rê vào một cạnh là bắt đúng chân đường vuông góc tới cạnh đó, dù con trỏ nằm ở đâu trên cạnh.
+  - **Cạnh (Edge):** Bắt vào mép các cạnh thẳng, kể cả mép bị mặt cắt cắt qua.
   - **Mặt (Face):** Bắt điểm nằm trên bề mặt phẳng của cấu kiện.
 - **Chuyển đổi đơn vị tức thì:** Chuyển đổi linh hoạt giữa các đơn vị `mm`, `cm`, `m` — nhãn kích thước trên không gian 3D và bảng đo sẽ cập nhật ngay lập tức.
 - **Độ chính xác (Precision):** Tùy chỉnh làm tròn từ 0 đến 3 chữ số sau dấu phẩy.

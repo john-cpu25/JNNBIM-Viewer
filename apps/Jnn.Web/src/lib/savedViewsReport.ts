@@ -15,6 +15,7 @@ const TEXT = {
     orthographic: 'Trực giao',
     section: 'Mặt cắt',
     box: 'Hộp',
+    depth: 'vùng nhìn',
     turned: 'theo trục nhà, xoay',
     isolated: 'cấu kiện được cô lập',
     hidden: 'cấu kiện bị ẩn',
@@ -32,6 +33,7 @@ const TEXT = {
     orthographic: 'Orthographic',
     section: 'Section',
     box: 'Box',
+    depth: 'view depth',
     turned: 'along the building, turned',
     isolated: 'elements isolated',
     hidden: 'elements hidden',
@@ -43,9 +45,9 @@ const TEXT = {
 
 const point = (p: Vec3) => p.map((v) => v.toFixed(2)).join(', ');
 
-function describeSection(s: SectionSpec, t: { box: string; turned: string }): string {
+function describeSection(s: SectionSpec, t: { box: string; turned: string; depth: string }): string {
   const at = s.kind === 'plane'
-    ? `${s.axis.toUpperCase()} = ${s.offset.toFixed(2)} m`
+    ? `${s.axis.toUpperCase()} = ${s.offset.toFixed(2)} m${s.depth ? `, ${t.depth} ${Math.round(s.depth * 1000)} mm` : ''}`
     : `${t.box} (${point(s.min)}) → (${point(s.max)}) m`;
   return s.rotation ? `${at} (${t.turned} ${s.rotation.toFixed(2)}°)` : at;
 }

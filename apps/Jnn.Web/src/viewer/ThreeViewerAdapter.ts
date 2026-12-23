@@ -613,6 +613,7 @@ export class ThreeViewerAdapter implements ViewerAdapter {
         if (
           spec.axis === this.currentSection.axis &&
           spec.flipped === this.currentSection.flipped &&
+          spec.depth === this.currentSection.depth &&
           Math.abs(spec.offset - this.currentSection.offset) < 1e-6
         ) {
           return okVoid;
@@ -660,6 +661,11 @@ export class ThreeViewerAdapter implements ViewerAdapter {
       modelPlanes.push(
         spec.flipped ? new THREE.Plane(unit(i, 1), -spec.offset) : new THREE.Plane(unit(i, -1), spec.offset),
       );
+      if (spec.depth) {
+        modelPlanes.push(
+          spec.flipped ? new THREE.Plane(unit(i, -1), spec.offset + spec.depth) : new THREE.Plane(unit(i, 1), spec.depth - spec.offset),
+        );
+      }
     } else {
       for (let i = 0; i < 3; i++) {
         if (spec.min[i]! >= spec.max[i]!) return fail('invalid-argument', 'Section box min must be < max.');

@@ -234,6 +234,10 @@ test.describe('Mốc 5: Group I - Measurement Tools on ThatOpen', () => {
     await page.mouse.move(p2.x, p2.y, { steps: 5 });
     await page.waitForTimeout(300);
     await page.mouse.click(p2.x, p2.y);
+    await page.waitForTimeout(300);
+    // The third click places the dimension line.
+    await page.mouse.move(p2.x + 30, p2.y + 20, { steps: 3 });
+    await page.mouse.click(p2.x + 30, p2.y + 20);
     await page.waitForTimeout(500);
 
     // 5. Assert exactly 1 measurement item, unit 'mm', value matches Euclidean distance within 1 mm

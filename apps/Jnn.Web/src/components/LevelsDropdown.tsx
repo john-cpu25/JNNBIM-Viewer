@@ -5,7 +5,7 @@ import { useTranslation } from '../i18n';
 import { boundsOfModel } from '../lib/commands';
 import { boxForStorey } from '../viewer/sectionMath';
 import { turnedBy } from '../viewer/turnedBounds';
-import { storeyZ, type Storey } from '../domain/model';
+import { elementsOfStorey, storeyZ, type Storey } from '../domain/model';
 import type { SectionSpec } from '../viewer/ViewerAdapter';
 import { cn } from '../lib/cn';
 
@@ -48,9 +48,7 @@ export function LevelsDropdown() {
   };
 
   const handleSelectStorey = (s: Storey) => {
-    const ids = state.model.elements
-      .filter((e) => (s.name && e.storey === s.name) || e.storey === s.id)
-      .map((e) => e.id);
+    const ids = elementsOfStorey(state.model.elements, s).map((e) => e.id);
 
     let section: SectionSpec | undefined;
     if (viewer) {

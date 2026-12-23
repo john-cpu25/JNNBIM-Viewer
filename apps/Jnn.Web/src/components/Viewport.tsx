@@ -12,6 +12,8 @@ import { Toolbar } from './Toolbar';
 import { ViewCube } from './ViewCube';
 import { SectionPanel } from './SectionPanel';
 import { MeasurePanel } from './MeasurePanel';
+import { DimensionLayer } from './DimensionLayer';
+import { runTakeoff } from '../lib/takeoff';
 import { FpsOverlay } from './FpsOverlay';
 import { loadIfcFile } from '../lib/ifcLoaderHelper';
 import { ViewerContextMenu } from './ViewerContextMenu';
@@ -138,6 +140,13 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
         if (!additive) dispatch({ type: 'clearSelection' });
         return;
       }
+      const { measureTool, byId } = stateRef.current;
+      const element = byId.get(result.elementId);
+      // Drawn areas are the viewer's; it reports no clicks for those.
+      if ((measureTool === 'area' || measureTool === 'volume') && element) {
+        void runTakeoff(measureTool, { element }, stateRef.current, dispatch, adapter);
+        return;
+      }
       dispatch({ type: 'select', ids: [result.elementId], mode: additive ? 'toggle' : 'replace', reveal: true });
     });
     const offHover = adapter.on('hover', ({ elementId }) => dispatch({ type: 'hover', id: elementId }));
@@ -258,12 +267,16 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     viewer?.setNavigationSettings?.(state.navigation);
   }, [viewer, state.navigation]);
   useEffect(() => {
-    viewer?.setAutoRotate?.(state.autoRotate);
-  }, [viewer, state.autoRotate]);
+    // A model that turns away is hard to click on.
+    viewer?.setAutoRotate?.(state.autoRotate && !state.measurePanelOpen);
+  }, [viewer, state.autoRotate, state.measurePanelOpen]);
+  // Quantities of whole elements are ordinary clicks for the viewer.
+  const viewerTool =
+    state.measureTool === 'volume' || (state.measureTool === 'area' && state.measureScope.area !== 'draw') ? null : state.measureTool;
   useEffect(() => {
     if (!viewer) return;
-    report(viewer.setMeasureTool?.(state.measureTool));
-  }, [viewer, state.measureTool]);
+    report(viewer.setMeasureTool?.(viewerTool));
+  }, [viewer, viewerTool]);
   useEffect(() => {
     if (!viewer) return;
     report(viewer.setMeasureSettings?.(state.measureSettings));
@@ -419,6 +432,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
           )}
           {state.section && !inPlan && !flatSection && <SectionPanel compact={compact} />}
           {state.colorFilter && !showEmptyState && <ColorFilterPanel belowCube={!compact && !isNarrow && !inPlan} />}
+          <DimensionLayer host={hostRef} />
           {state.measurePanelOpen && <MeasurePanel compact={compact} />}
           {state.walkMode && (
             <div

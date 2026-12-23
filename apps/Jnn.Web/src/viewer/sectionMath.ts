@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { storeyZ } from '../domain/model';
 import { fromTurned, toTurned } from './turnedBounds';
+import type { HeightRange } from '../lib/viewRange';
 import type { Bounds, SectionAxis, Vec3 } from './ViewerAdapter';
 
 /**
@@ -116,14 +117,21 @@ export function cubeAround(center: Vec3, size: number): { min: Vec3; max: Vec3 }
   };
 }
 
-/** How far below the floor a plan still shows: slabs of one level often differ by a metre between buildings. */
-const PLAN_DEPTH = 1.5;
+/** Keeps a floor that lies exactly at its level when the range starts or ends there. */
+const FLOOR_MARGIN = 0.05;
 
-/** Section box of a plan: the whole footprint, from just below `floorZ` to the cut above it. */
-export function planBox(floorZ: number, cutHeight: number, bounds: Bounds): { min: Vec3; max: Vec3 } {
+/** Heights shown around a floor: `below` it to `above` it. */
+export const rangeAround = (floorZ: number, { above, below }: HeightRange): [number, number] => [
+  floorZ - (below || FLOOR_MARGIN),
+  floorZ + (above || FLOOR_MARGIN),
+];
+
+/** Box over the whole footprint, for a range of heights around a floor: a plan, or the view box of a storey. */
+export function planBox(floorZ: number, range: HeightRange, bounds: Bounds): { min: Vec3; max: Vec3 } {
+  const [low, high] = rangeAround(floorZ, range);
   return {
-    min: [bounds.min[0] - 1, bounds.min[1] - 1, floorZ - PLAN_DEPTH],
-    max: [bounds.max[0] + 1, bounds.max[1] + 1, floorZ + cutHeight],
+    min: [bounds.min[0] - 1, bounds.min[1] - 1, low],
+    max: [bounds.max[0] + 1, bounds.max[1] + 1, high],
   };
 }
 
@@ -150,15 +158,23 @@ export function sectionLine(from: Vec3, to: Vec3, buildingRotation: number, snap
 
 /**
  * Section box behind a line drawn on a plan, along axes turned by the line's `rotation`: as wide
- * as the line, reaching to the far side of the model. As in Revit, a line drawn from left to
- * right looks up the sheet; `flipped` looks the other way.
+ * as the line, reaching to the far side of the model or `depth` metres. As in Revit, a line drawn
+ * from left to right looks up the sheet; `flipped` looks the other way.
  */
-export function lineSectionBox(from: Vec3, to: Vec3, rotation: number, flipped: boolean, bounds: Bounds): { min: Vec3; max: Vec3 } {
+export function lineSectionBox(
+  from: Vec3,
+  to: Vec3,
+  rotation: number,
+  flipped: boolean,
+  bounds: Bounds,
+  depth: number | null = null,
+): { min: Vec3; max: Vec3 } {
   const [x1, y] = toTurned(from, rotation);
   const [x2] = toTurned(to, rotation);
+  const far = depth ? (flipped ? y - depth : y + depth) : flipped ? Math.min(bounds.min[1], y) - 1 : Math.max(bounds.max[1], y) + 1;
   return {
-    min: [x1, flipped ? Math.min(bounds.min[1], y) - 1 : y, bounds.min[2] - 1],
-    max: [x2, flipped ? y : Math.max(bounds.max[1], y) + 1, bounds.max[2] + 1],
+    min: [x1, Math.min(y, far), bounds.min[2] - 1],
+    max: [x2, Math.max(y, far), bounds.max[2] + 1],
   };
 }
 

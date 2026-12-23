@@ -1,6 +1,8 @@
 import type { Dispatch } from 'react';
 import type { Action, AppState } from '../state/store';
-import { defaultPlane } from '../state/store';
+import { DEFAULT_CUT_HEIGHT, defaultPlane, defaultStorey } from '../state/store';
+import { storeyZ } from '../domain/model';
+import { planBox } from '../viewer/sectionMath';
 import { boundsOf, isEmpty, pad } from '../domain/bounds';
 import { isVisible } from '../domain/visibility';
 import type { Bounds, ViewerAdapter, ViewerCapability } from '../viewer/ViewerAdapter';
@@ -24,6 +26,7 @@ export type CommandId =
   | 'sectionModelBox'
   | 'sectionPick'
   | 'sectionSmallBox'
+  | 'sectionViewBox'
   | 'togglePlan'
   | 'toggleColorFilter'
   | 'closeSectionView'
@@ -51,6 +54,7 @@ export const COMMAND_CAPABILITY: Partial<Record<CommandId, ViewerCapability>> = 
   sectionZ: 'sectionPlane',
   sectionPick: 'sectionPlane',
   sectionSmallBox: 'sectionBox',
+  sectionViewBox: 'sectionBox',
   togglePlan: 'plan',
   sectionSelection: 'sectionBox',
   sectionModelBox: 'sectionBox',
@@ -62,7 +66,7 @@ export const COMMAND_CAPABILITY: Partial<Record<CommandId, ViewerCapability>> = 
 /** The plan has its own section and a fixed camera; these would break it. */
 const NOT_IN_PLAN = new Set<CommandId>([
   'sectionPlane', 'sectionBox', 'sectionX', 'sectionY', 'sectionZ', 'sectionSelection', 'sectionModelBox',
-  'sectionPick', 'sectionSmallBox', 'sectionOff', 'projection', 'toggleWalk',
+  'sectionPick', 'sectionSmallBox', 'sectionViewBox', 'sectionOff', 'projection', 'toggleWalk',
 ]);
 
 /** Bounds of the whole model, along the building's axes. IFC elements carry no geometry in the app state, so the viewer is asked. */
@@ -176,6 +180,13 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
     case 'sectionModelBox':
       dispatch({ type: 'setSection', section: { kind: 'box', ...pad(boundsOfModel(s, v), 0.01), ...turned } });
       return;
+    case 'sectionViewBox': {
+      const b = boundsOfModel(s, v);
+      const storey = s.model.storeys.find((st) => st.id === s.selectedStoreyId) ?? defaultStorey(s.model.storeys);
+      const floor = storey ? storeyZ(storey) : defaultPlane('z', b).offset - DEFAULT_CUT_HEIGHT;
+      dispatch({ type: 'setSection', section: { kind: 'box', ...planBox(floor, s.viewRanges.box, b), ...turned } });
+      return;
+    }
     case 'sectionPick':
       dispatch({ type: 'setSectionPickMode', on: true });
       return;
@@ -238,12 +249,9 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
               }
             } else if (section.kind === 'plane') {
               const axisIdx = section.axis === 'x' ? 0 : section.axis === 'y' ? 1 : 2;
-              const offset = section.offset;
-              if (section.flipped) {
-                if (elBounds.min[axisIdx] > offset) continue;
-              } else {
-                if (elBounds.max[axisIdx] < offset) continue;
-              }
+              const { offset, flipped, depth = Infinity } = section;
+              const [low, high] = flipped ? [offset, offset + depth] : [offset - depth, offset];
+              if (elBounds.max[axisIdx] < low || elBounds.min[axisIdx] > high) continue;
             }
           }
         }

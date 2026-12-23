@@ -7,7 +7,10 @@ import { IconButton, Segmented } from './ui';
 import { useEffect, useMemo, useState } from 'react';
 import { storeyZ, type Storey } from '../domain/model';
 import { boundsOfIds } from '../lib/commands';
-import { boxForStorey, storeyRange } from '../viewer/sectionMath';
+import { rangeAround, storeyRange } from '../viewer/sectionMath';
+import { RANGE_STEP, type HeightRange } from '../lib/viewRange';
+import { MmInput } from './MmInput';
+import { ABOVE, BELOW, BOTH, RangeInputs, sameRange } from './RangeInputs';
 import { RangePair } from './RangePair';
 import { useTranslation } from '../i18n';
 
@@ -255,13 +258,7 @@ function BoxControls({ spec, bounds }: { spec: Extract<SectionSpec, { kind: 'box
     }
   };
 
-  const selectStorey = (index: number) => {
-    const next = boxForStorey(state.model.storeys, index, { min: spec.min, max: spec.max }, bounds);
-    dispatch({ type: 'setSection', section: { ...spec, ...next } });
-  };
-
   const axes: Array<'x' | 'y' | 'z'> = ['x', 'y', 'z'];
-  const storeys = [...state.model.storeys].sort((a, b) => storeyZ(a) - storeyZ(b));
   const isCube = (size: number) => axes.every((a) => Math.abs(spec.max[AXIS_INDEX[a]] - spec.min[AXIS_INDEX[a]] - size) < 0.01);
 
   return (
@@ -386,15 +383,7 @@ function BoxControls({ spec, bounds }: { spec: Extract<SectionSpec, { kind: 'box
         </button>
       </div>
 
-      <StoreySelect
-        value={
-          storeys.find((st) => {
-            const [zMin, zMax] = storeyRange(storeys, st, bounds.max[2]);
-            return Math.abs(spec.min[2] - zMin) < 0.1 && Math.abs(spec.max[2] - zMax) < 0.1;
-          })?.id
-        }
-        onSelect={(st) => selectStorey(storeys.indexOf(st))}
-      />
+      <ViewBox spec={spec} bounds={bounds} />
     </div>
   );
 }
@@ -504,12 +493,124 @@ function PlaneControls({
         </button>
       </div>
 
+      <PlaneDepth spec={spec} />
+
       {axis === 'z' && (
         <StoreySelect
           value={state.model.storeys.find((st) => Math.abs(storeyZ(st) + 1.2 - offset) < 0.01)?.id}
           onSelect={(st) => set({ offset: Math.round((storeyZ(st) + 1.2) * 100) / 100, flipped: false })}
         />
       )}
+    </div>
+  );
+}
+
+const chip = (on: boolean) =>
+  `rounded border px-1.5 py-0.5 whitespace-nowrap ${
+    on ? 'border-accent bg-accent-soft font-semibold text-accent' : 'border-line text-ink hover:border-line-strong'
+  }`;
+
+/** Heights of the box around a storey: the whole storey, or so much above and below its floor. */
+function ViewBox({ spec, bounds }: { spec: Extract<SectionSpec, { kind: 'box' }>; bounds: Bounds }) {
+  const { state, dispatch } = useApp();
+  const { t } = useTranslation();
+  const storeys = [...state.model.storeys].sort((a, b) => storeyZ(a) - storeyZ(b));
+  const range = state.viewRanges.box;
+  const [chosen, setChosen] = useState<string | null>(null);
+  if (storeys.length === 0) return null;
+
+  const spans = ([low, high]: [number, number]) => Math.abs(spec.min[2] - low) < 0.02 && Math.abs(spec.max[2] - high) < 0.02;
+  const byRange = storeys.filter((st) => spans(rangeAround(storeyZ(st), range)));
+  const whole = byRange.length > 0 ? [] : storeys.filter((st) => spans(storeyRange(storeys, st, bounds.max[2])));
+  const fits = [...byRange, ...whole];
+  const storey = fits.find((st) => st.id === chosen) ?? fits[0];
+  // Dragged by hand it belongs to no storey: the heights then go to the one last chosen, or the lowest inside.
+  const target = storey ?? storeys.find((st) => st.id === chosen) ?? storeys.find((st) => storeyZ(st) >= spec.min[2] - 0.02) ?? storeys[0]!;
+
+  const cut = (st: Storey, to: HeightRange | null) => {
+    setChosen(st.id);
+    const [low, high] = to ? rangeAround(storeyZ(st), to) : storeyRange(storeys, st, bounds.max[2]);
+    dispatch({ type: 'setSection', section: { ...spec, min: [spec.min[0], spec.min[1], low], max: [spec.max[0], spec.max[1], high] } });
+  };
+  const setRange = (to: HeightRange) => {
+    dispatch({ type: 'setBoxRange', range: to });
+    cut(target, to);
+  };
+  const on = (to: HeightRange) => byRange.length > 0 && sameRange(range, to);
+
+  return (
+    <div className="space-y-2 border-t border-line/60 pt-2 text-[11px]" data-testid="view-box">
+      <StoreySelect value={storey?.id} onSelect={(st) => cut(st, byRange.length > 0 ? range : null)} />
+      <div className="flex flex-wrap gap-1">
+        <button type="button" data-testid="view-box-storey" className={chip(whole.length > 0)} onClick={() => cut(target, null)}>
+          {t('range.wholeStorey')}
+        </button>
+        <button type="button" data-testid="view-box-above" className={chip(on(ABOVE))} onClick={() => setRange(ABOVE)}>
+          {t('range.onlyAbove')}
+        </button>
+        <button type="button" data-testid="view-box-below" className={chip(on(BELOW))} onClick={() => setRange(BELOW)}>
+          {t('range.onlyBelow')}
+        </button>
+        <button type="button" data-testid="view-box-both" className={chip(on(BOTH))} onClick={() => setRange(BOTH)}>
+          ± {RANGE_STEP * 1000}
+        </button>
+      </div>
+      <div className="flex items-center gap-2">
+        <RangeInputs value={range} onChange={setRange} testId="view-box" />
+      </div>
+    </div>
+  );
+}
+
+const DEPTHS = [1, 2, 5] as const;
+
+/** How far past the plane is shown. Heights are said as above and below, as with a storey. */
+function PlaneDepth({ spec }: { spec: Extract<SectionSpec, { kind: 'plane' }> }) {
+  const { dispatch } = useApp();
+  const { t } = useTranslation();
+  const set = (depth: number | null, flipped = spec.flipped) => {
+    const { depth: _, ...rest } = spec;
+    dispatch({ type: 'setSection', section: { ...rest, flipped, ...(depth ? { depth } : {}) } });
+  };
+  const level = spec.axis === 'z';
+  return (
+    <div className="space-y-1.5 border-t border-line/60 pt-2 text-[11px]" data-testid="plane-depth">
+      <div className="flex items-center gap-2 text-muted">
+        <span className="shrink-0">{t('range.depth')}</span>
+        <MmInput
+          testId="plane-depth-input"
+          className="ml-auto w-20"
+          label={t('range.depthTitle')}
+          placeholder={t('sectionView.depthAll')}
+          value={spec.depth ?? null}
+          onCommit={(v) => {
+            if (v !== null && v < 0.05) return false;
+            set(v);
+          }}
+        />
+        mm
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" data-testid="plane-depth-all" className={chip(!spec.depth)} onClick={() => set(null)}>
+          {t('range.depthAll')}
+        </button>
+        {level ? (
+          <>
+            <button type="button" data-testid="plane-above" className={chip(spec.flipped && spec.depth === RANGE_STEP)} onClick={() => set(RANGE_STEP, true)}>
+              {t('range.onlyAbove')}
+            </button>
+            <button type="button" data-testid="plane-below" className={chip(!spec.flipped && spec.depth === RANGE_STEP)} onClick={() => set(RANGE_STEP, false)}>
+              {t('range.onlyBelow')}
+            </button>
+          </>
+        ) : (
+          DEPTHS.map((d) => (
+            <button key={d} type="button" data-testid={`plane-depth-${d}`} className={chip(spec.depth === d)} onClick={() => set(d)}>
+              {d * 1000}
+            </button>
+          ))
+        )}
+      </div>
     </div>
   );
 }
@@ -521,7 +622,7 @@ function StoreySelect({ value, onSelect }: { value: string | undefined; onSelect
   const { storeys } = state.model;
   if (storeys.length === 0) return null;
   return (
-    <label className="flex items-center gap-2 border-t border-line/60 pt-2 text-[11px] text-muted">
+    <label className="flex items-center gap-2 text-[11px] text-muted">
       <span className="shrink-0">{t('section.byStorey')}</span>
       <select
         data-testid="section-storey"

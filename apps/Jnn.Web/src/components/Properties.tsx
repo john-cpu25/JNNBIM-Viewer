@@ -5,6 +5,7 @@ import type { JnnElement, PropertySet, PropertyValue } from '../domain/model';
 import { categoryStyle } from '../viewer/categoryStyle';
 import { aggregateQuantities, formatNumber, formatValue } from '../lib/format';
 import { IconButton, SectionLabel } from './ui';
+import { SelectionTakeoff } from './TakeoffTable';
 import { cn } from '../lib/cn';
 import { useTranslation } from '../i18n';
 
@@ -107,8 +108,19 @@ function ElementActions({ ids }: { ids: string[] }) {
   );
 }
 
-function ElementProperties({ element: initialElement }: { element: JnnElement }) {
+function SelectionQuantities({ ids }: { ids: string[] }) {
   const { viewer } = useApp();
+  const { t } = useTranslation();
+  if (!viewer?.extractElementGeometries) return null;
+  return (
+    <Group title={t('takeoff.title')} defaultOpen>
+      <SelectionTakeoff ids={ids} />
+    </Group>
+  );
+}
+
+function ElementProperties({ element: initialElement }: { element: JnnElement }) {
+  const { state, viewer } = useApp();
   const { t } = useTranslation();
   const [lazyData, setLazyData] = useState<{ element: JnnElement; propertySets: PropertySet[] } | null>(null);
 
@@ -189,6 +201,8 @@ function ElementProperties({ element: initialElement }: { element: JnnElement })
         </Group>
       )}
 
+      <SelectionQuantities ids={state.selection} />
+
       {e.properties.map((ps) => (
         <Group key={ps.name} title={ps.name} defaultOpen={ps.name.startsWith('Pset_')}>
           {Object.entries(ps.properties).map(([k, v]) => (
@@ -221,7 +235,7 @@ function ElementProperties({ element: initialElement }: { element: JnnElement })
 }
 
 function MultiSummary({ ids }: { ids: string[] }) {
-  const { state } = useApp();
+  const { state, viewer } = useApp();
   const { t } = useTranslation();
   const els = ids.map((id) => state.byId.get(id)!).filter(Boolean);
   const byCat = useMemo(() => {
@@ -236,7 +250,8 @@ function MultiSummary({ ids }: { ids: string[] }) {
         <div className="text-sm font-semibold">{t('properties.selectionCount', { count: ids.length })}</div>
         <ElementActions ids={ids} />
       </div>
-      <Group title="By category" defaultOpen>
+      <SelectionQuantities ids={ids} />
+      <Group title="By category" defaultOpen={!viewer?.extractElementGeometries}>
         {byCat.map(([c, n]) => (
           <KV
             key={c}
@@ -250,20 +265,22 @@ function MultiSummary({ ids }: { ids: string[] }) {
           />
         ))}
       </Group>
-      <Group title={t('properties.aggregateTitle')} defaultOpen>
-        {totals.map((t) => (
-          <KV
-            key={`${t.name}|${t.unit}`}
-            k={t.name}
-            v={
-              <span className="tabular" title={`Sum over ${t.count} element(s)`}>
-                {formatNumber(t.total, 2)} <span className="text-faint">{t.unit}</span>
-              </span>
-            }
-          />
-        ))}
-        <p className="pt-1 text-[11px] text-faint">Sums of per-element computed quantities; not a validated takeoff.</p>
-      </Group>
+      {totals.length > 0 && (
+        <Group title={t('properties.aggregateTitle')} defaultOpen>
+          {totals.map((t) => (
+            <KV
+              key={`${t.name}|${t.unit}`}
+              k={t.name}
+              v={
+                <span className="tabular" title={`Sum over ${t.count} element(s)`}>
+                  {formatNumber(t.total, 2)} <span className="text-faint">{t.unit}</span>
+                </span>
+              }
+            />
+          ))}
+          <p className="pt-1 text-[11px] text-faint">Sums of per-element computed quantities; not a validated takeoff.</p>
+        </Group>
+      )}
     </div>
   );
 }

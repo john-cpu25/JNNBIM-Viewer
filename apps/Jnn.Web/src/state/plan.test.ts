@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyModel, type JnnModel } from '../domain/model';
 import { runCommand, type CommandId } from '../lib/commands';
 import type { Bounds, CameraState, SectionSpec, ViewerAdapter } from '../viewer/ViewerAdapter';
@@ -24,6 +24,9 @@ const enter = () => {
 };
 const cutTop = (s: ReturnType<typeof enter>) => (s.section?.kind === 'box' ? s.section.max[2] : NaN);
 
+// The view range is remembered in the browser.
+beforeEach(() => localStorage.clear());
+
 describe('flat plan', () => {
   it('opens on the ground storey, orthographic, cut 1.2 m above the floor as the viewer places it', () => {
     const s = enter();
@@ -38,6 +41,19 @@ describe('flat plan', () => {
     s = reducer(s, { type: 'setPlan', cutHeight: 2 });
     expect(cutTop(s)).toBeCloseTo(2.43);
     expect(reducer(s, { type: 'setProjection', projection: 'perspective' }).projection).toBe('orthographic');
+  });
+
+  it('shows what lies above and below the floor as asked, and remembers it', () => {
+    let s = reducer(enter(), { type: 'setPlan', cutHeight: 0, depth: 2 });
+    const heights = () => (s.section?.kind === 'box' ? [s.section.min[2], s.section.max[2]] : []);
+    // A finish exactly at the level stays.
+    expect(heights()).toEqual([expect.closeTo(-4.05), expect.closeTo(-2)]);
+    s = reducer(s, { type: 'setPlan', cutHeight: -0.4 });
+    expect(heights()).toEqual([expect.closeTo(-4.05), expect.closeTo(-2.45)]);
+    // Nothing would be left.
+    s = reducer(s, { type: 'setPlan', depth: 0.3 });
+    expect(s.plan).toMatchObject({ cutHeight: -0.4, depth: 2 });
+    expect(enter().plan).toMatchObject({ cutHeight: -0.4, depth: 2 });
   });
 
   it('gives back the section and projection when closed', () => {
@@ -88,6 +104,15 @@ describe('sections of a building that stands at an angle to its file', () => {
     expect(run('sectionModelBox')().section).toMatchObject({ kind: 'box', max: [40.01, 20.01, 9.01], rotation: -6.679 });
   });
 
+  it('puts a view box around the ground storey, along the building', () => {
+    expect(run('sectionViewBox')().section).toEqual({
+      kind: 'box',
+      min: [-1, -1, expect.closeTo(-4.05)],
+      max: [41, 21, expect.closeTo(-0.05)],
+      rotation: -6.679,
+    });
+  });
+
   it('keeps the angle when a box is resized, closed and opened again, and around a selection', async () => {
     let s = reducer(run('sectionModelBox')(), { type: 'setSmallBoxSize', size: 4 });
     expect(s.section?.rotation).toBe(-6.679);
@@ -118,6 +143,14 @@ describe('section drawn on a plan', () => {
     expect(reducer(s, { type: 'flipSectionView' }).section).toEqual({ kind: 'box', min: [-10, -71, -12], max: [20, 5, 28] });
     // It must not replace the box the user set up.
     expect(s.lastSectionBox).toEqual({});
+  });
+
+  it('looks only as deep as asked, both ways, and remembers it for the next section', () => {
+    const s = reducer(draw(), { type: 'setSectionDepth', depth: 2 });
+    expect(s.section).toMatchObject({ min: [-10, 5, -12], max: [20, 7, 28] });
+    expect(reducer(s, { type: 'flipSectionView' }).section).toMatchObject({ min: [-10, 3, -12], max: [20, 5, 28] });
+    expect(draw().section).toMatchObject({ max: [20, 7, 28] });
+    expect(reducer(s, { type: 'setSectionDepth', depth: null }).section).toMatchObject({ max: [20, 24, 28] });
   });
 
   it('goes back to the same plan at the same place, no longer drawing', () => {

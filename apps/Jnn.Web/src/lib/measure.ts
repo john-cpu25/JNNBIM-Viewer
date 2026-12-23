@@ -1,25 +1,31 @@
-import type { MeasureItem, MeasureSettings, MeasureTool, MeasureUnit } from '../viewer/ViewerAdapter';
+import {
+  DEFAULT_MEASURE_SETTINGS,
+  type MeasureItem,
+  type MeasureSettings,
+  type MeasureTool,
+  type MeasureUnit,
+} from '../viewer/ViewerAdapter';
 
 export const MEASURE_SETTINGS_STORAGE_KEY = 'jnn-measure-settings';
 
 export function loadSavedMeasureSettings(): MeasureSettings {
-  const fallback: MeasureSettings = {
-    unit: 'mm',
-    precision: 1,
-    snap: { vertex: true, edge: true, face: false },
-  };
+  const fallback = structuredClone(DEFAULT_MEASURE_SETTINGS);
   if (typeof window === 'undefined') return fallback;
   try {
     const raw = localStorage.getItem(MEASURE_SETTINGS_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
+    const flag = (key: keyof MeasureSettings['snap']) => (typeof parsed.snap?.[key] === 'boolean' ? parsed.snap[key] : true);
     return {
       unit: ['mm', 'cm', 'm'].includes(parsed.unit) ? (parsed.unit as MeasureUnit) : 'mm',
       precision: [0, 1, 2, 3].includes(parsed.precision) ? parsed.precision : 1,
       snap: {
-        vertex: typeof parsed.snap?.vertex === 'boolean' ? parsed.snap.vertex : true,
-        edge: typeof parsed.snap?.edge === 'boolean' ? parsed.snap.edge : true,
-        face: typeof parsed.snap?.face === 'boolean' ? parsed.snap.face : false,
+        vertex: flag('vertex'),
+        edge: flag('edge'),
+        // Off used to be the default and did nothing: a click on a face was taken all the same.
+        face: typeof parsed.snap?.middle === 'boolean' ? flag('face') : true,
+        middle: flag('middle'),
+        perpendicular: flag('perpendicular'),
       },
     };
   } catch {
@@ -36,6 +42,9 @@ export function saveMeasureSettings(settings: MeasureSettings): void {
   }
 }
 
+/** Areas and volumes are read in m² and m³ whatever the unit of length, with two decimals or more. */
+export const quantityPrecision = (precision: number): number => Math.max(2, precision);
+
 export function convertMeasureValue(
   rawValueInBase: number,
   tool: MeasureTool,
@@ -51,38 +60,25 @@ export function convertMeasureValue(
     else value = rawValueInBase;
     targetUnit = unit;
   } else if (tool === 'area') {
-    if (unit === 'mm') {
-      value = rawValueInBase * 1_000_000;
-      targetUnit = 'mm2';
-    } else if (unit === 'cm') {
-      value = rawValueInBase * 10_000;
-      targetUnit = 'cm2';
-    } else {
-      value = rawValueInBase;
-      targetUnit = 'm2';
-    }
+    targetUnit = 'm2';
   } else if (tool === 'volume') {
-    if (unit === 'mm') {
-      value = rawValueInBase * 1_000_000_000;
-      targetUnit = 'mm3';
-    } else if (unit === 'cm') {
-      value = rawValueInBase * 1_000_000;
-      targetUnit = 'cm3';
-    } else {
-      value = rawValueInBase;
-      targetUnit = 'm3';
-    }
+    targetUnit = 'm3';
   } else if (tool === 'angle') {
     value = (rawValueInBase * 180) / Math.PI;
     targetUnit = 'deg';
   }
 
-  const factor = Math.pow(10, precision);
+  const factor = Math.pow(10, targetUnit === 'm2' || targetUnit === 'm3' ? quantityPrecision(precision) : precision);
   const roundedValue = Math.round(value * factor) / factor;
   return { value: roundedValue, unit: targetUnit };
 }
 
 export function formatMeasure(value: number, unit: string, precision = 1): string {
+  if (unit === 'm2' || unit === 'm3') {
+    const digits = quantityPrecision(precision);
+    const grouped = value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    return `${grouped} ${unit === 'm2' ? 'm²' : 'm³'}`;
+  }
   const rounded = value.toFixed(precision);
   if (unit === 'deg') {
     return `${rounded}°`;
@@ -90,17 +86,11 @@ export function formatMeasure(value: number, unit: string, precision = 1): strin
   if (unit === 'rad') {
     return `${rounded} rad`;
   }
-  if (unit.endsWith('2')) {
-    return `${rounded} ${unit.slice(0, -1)}²`;
-  }
-  if (unit.endsWith('3')) {
-    return `${rounded} ${unit.slice(0, -1)}³`;
-  }
   return `${rounded} ${unit}`;
 }
 
 export function exportMeasurementsCsv(items: MeasureItem[]): string {
-  const header = ['Type', 'Value', 'Unit', 'Points'];
+  const header = ['Type', 'Value', 'Unit', 'Points', 'Label'];
   const rows = items.map((item) => {
     const pts = item.points.map((p) => `(${p[0].toFixed(3)}, ${p[1].toFixed(3)}, ${p[2].toFixed(3)})`).join(' | ');
     return [
@@ -108,6 +98,7 @@ export function exportMeasurementsCsv(items: MeasureItem[]): string {
       item.value.toString(),
       item.unit,
       `"${pts.replace(/"/g, '""')}"`,
+      `"${(item.label ?? '').replace(/"/g, '""')}"`,
     ].join(',');
   });
 

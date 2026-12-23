@@ -1,5 +1,6 @@
 import type { FederatedModel, JnnElement, JnnModel } from '../domain/model';
-import { createFederatedModel, indexElements, storeyZ } from '../domain/model';
+import { createFederatedModel, elementsOfStorey, indexElements, storeyZ } from '../domain/model';
+import type { TakeoffResult } from '../domain/takeoff';
 import {
   allBranchIds,
   ancestorIds,
@@ -12,6 +13,7 @@ import { EMPTY_VISIBILITY, hide, isolate, show, toggleGroup, type VisibilityStat
 import { boundsOf, isEmpty } from '../domain/bounds';
 import { boxForStorey, cubeAround, lineSectionBox, planBox } from '../viewer/sectionMath';
 import { turnedBy } from '../viewer/turnedBounds';
+import { dimensionValue, type Dimension, type DimensionType, type WorkPlane } from '../viewer/dimension';
 import {
   DEFAULT_NAV,
   type Bounds,
@@ -24,7 +26,8 @@ import {
   type SectionSpec,
   type Vec3,
 } from '../viewer/ViewerAdapter';
-import { loadSavedMeasureSettings, saveMeasureSettings } from '../lib/measure';
+import { convertMeasureValue, loadSavedMeasureSettings, saveMeasureSettings } from '../lib/measure';
+import { DEFAULT_CUT_HEIGHT, isRange, loadViewRanges, saveViewRanges, type HeightRange, type ViewRanges } from '../lib/viewRange';
 import { loadSavedViews, mergeSavedViews, saveSavedViews, MAX_SAVED_VIEWS, type SavedView } from '../lib/savedViews';
 import { currentLocale, translate } from '../i18n';
 import { loadCategoryColors, saveCategoryColors } from '../lib/categoryColors';
@@ -89,12 +92,47 @@ export interface AppState {
   notices: Notice[];
   measureTool: MeasureTool | null;
   measureSettings: MeasureSettings;
+  /** Everything measured, as listed: `dimensions`, `takeoffs` and `viewerMeasurements` in the chosen unit. */
   measurements: MeasureItem[];
+  dimensions: Dimension[];
+  takeoffs: Takeoff[];
+  /** Angles and drawn areas, kept by the viewer. */
+  viewerMeasurements: MeasureItem[];
+  /** Measurement pointed at in the list. */
+  measureHover: string | null;
+  dimension: DimensionOptions;
+  measureScope: MeasureScope;
+  viewRanges: ViewRanges;
   measurementsVisible: boolean;
   measurePanelOpen: boolean;
   savedViews: SavedView[];
   selectedStoreyId: string | null;
   walkMode: boolean;
+}
+
+export interface DimensionOptions {
+  /** `auto`: the plane of a flat view, else the building plane through the two points. */
+  plane: { kind: 'auto' } | { kind: 'face'; plane: WorkPlane } | { kind: 'storey'; storeyId: string };
+  /** The next click sets the plane. */
+  pickingPlane: boolean;
+  type: DimensionType;
+  /** Go on from the last point, on the same dimension line. */
+  chain: boolean;
+}
+
+/** What a click takes in: one element, or everything on its storey. `draw`: corners of an area. */
+export interface MeasureScope {
+  area: 'draw' | 'element' | 'storey';
+  volume: 'element' | 'storey';
+}
+
+/** Quantity of an element or a storey. */
+export interface Takeoff {
+  id: string;
+  tool: 'area' | 'volume';
+  scope: 'element' | 'storey';
+  label: string;
+  result: TakeoffResult;
 }
 
 /** Flat plan of one storey, and what to go back to when it is closed. */
@@ -103,6 +141,8 @@ export interface PlanState {
   storeyId: string | null;
   /** Cut height above the floor, metres. */
   cutHeight: number;
+  /** How far below the floor is shown, metres. */
+  depth: number;
   /** What points up the sheet: the building's own north (square to its walls) or true north. */
   north: 'project' | 'true';
   /** Whole model, along the building's axes. */
@@ -123,11 +163,13 @@ export interface SectionViewState {
   flipped: boolean;
   /** Whole model, along the line. */
   bounds: Bounds;
+  /** How far it looks, metres. null: to the end of the model. */
+  depth: number | null;
   /** Plan it was drawn on. */
   plan: PlanState;
 }
 
-export const DEFAULT_CUT_HEIGHT = 1.2;
+export { DEFAULT_CUT_HEIGHT };
 export const SMALL_BOX_SIZES = [2, 4, 6, 10] as const;
 
 export type Action =
@@ -149,9 +191,11 @@ export type Action =
   | { type: 'setSectionPickMode'; on: boolean; kind?: AppState['sectionPickKind'] }
   | { type: 'setSmallBoxSize'; size: number }
   | { type: 'enterPlan'; bounds: Bounds; camera: CameraState | null; storeyId?: string }
-  | { type: 'setPlan'; storeyId?: string; cutHeight?: number; north?: PlanState['north']; drawing?: boolean }
+  | { type: 'setPlan'; storeyId?: string; cutHeight?: number; depth?: number; north?: PlanState['north']; drawing?: boolean }
   | ({ type: 'cutAlongLine'; camera: CameraState | null } & Pick<SectionViewState, 'from' | 'to' | 'rotation' | 'bounds'>)
   | { type: 'flipSectionView' }
+  | { type: 'setSectionDepth'; depth: number | null }
+  | { type: 'setBoxRange'; range: HeightRange }
   | { type: 'returnToPlan' }
   | { type: 'closeSectionView' }
   | { type: 'exitPlan' }
@@ -188,7 +232,13 @@ export type Action =
   | { type: 'toggleModelVisibility'; modelId: string; visible?: boolean }
   | { type: 'setMeasureTool'; tool: MeasureTool | null }
   | { type: 'setMeasureSettings'; settings: Partial<MeasureSettings> }
+  /** Angles and drawn areas, as the viewer has them now. */
   | { type: 'setMeasurements'; items: MeasureItem[] }
+  | { type: 'addDimension'; dimension: Dimension }
+  | { type: 'addTakeoff'; takeoff: Takeoff }
+  | { type: 'setDimensionOptions'; options: Partial<DimensionOptions> }
+  | { type: 'setMeasureScope'; scope: Partial<MeasureScope> }
+  | { type: 'hoverMeasurement'; id: string | null }
   | { type: 'clearMeasurements' }
   | { type: 'deleteMeasurement'; id: string }
   | { type: 'toggleMeasurementsVisible' }
@@ -266,15 +316,56 @@ function withSavedViews(state: AppState, views: SavedView[]): AppState {
 function withPlan(state: AppState, plan: PlanState): AppState {
   const storey = state.model.storeys.find((s) => s.id === plan.storeyId);
   const floor = storey ? storeyZ(storey) : defaultPlane('z', plan.bounds).offset - DEFAULT_CUT_HEIGHT;
-  const box = planBox(floor, plan.cutHeight, plan.bounds);
+  const box = planBox(floor, { above: plan.cutHeight, below: plan.depth }, plan.bounds);
   return { ...state, plan, section: { kind: 'box', ...box, ...turnedBy(state.model.projectRotation) } };
 }
 
 /** Section of a line drawn on a plan. It is not remembered as the user's section box. */
 function withSectionView(state: AppState, view: SectionViewState): AppState {
-  const box = lineSectionBox(view.from, view.to, view.rotation, view.flipped, view.bounds);
+  const box = lineSectionBox(view.from, view.to, view.rotation, view.flipped, view.bounds, view.depth);
   return { ...state, plan: null, sectionView: view, section: { kind: 'box', ...box, ...turnedBy(view.rotation) } };
 }
+
+function withRanges(state: AppState, ranges: Partial<ViewRanges>): AppState {
+  const viewRanges = { ...state.viewRanges, ...ranges };
+  saveViewRanges(viewRanges);
+  return { ...state, viewRanges };
+}
+
+/** Number shown for a quantity: floor area or volume of the whole, in m² or m³. */
+export const takeoffValue = ({ tool, scope, result }: Takeoff): number =>
+  tool === 'volume' ? result.volume : scope === 'storey' ? result.floorArea : result.rows.reduce((sum, r) => sum + r.area, 0);
+
+/** Brings the list of measurements up to date with what it is made of. */
+function listed(state: AppState): AppState {
+  const { unit, precision } = state.measureSettings;
+  return {
+    ...state,
+    measurements: [
+      ...state.dimensions.map((d): MeasureItem => ({
+        id: d.id,
+        tool: d.tool,
+        ...convertMeasureValue(dimensionValue(d), d.tool, unit, precision),
+        points: [d.a, d.b],
+      })),
+      ...state.takeoffs.map((q): MeasureItem => ({
+        id: q.id,
+        tool: q.tool,
+        ...convertMeasureValue(takeoffValue(q), q.tool, unit, precision),
+        points: q.result.center ? [q.result.center] : [],
+        label: q.label,
+      })),
+      ...state.viewerMeasurements,
+    ],
+  };
+}
+
+/** Measuring takes the clicks: a section line or a picked face would take them too. */
+const readyToMeasure = (state: AppState): AppState => ({
+  ...state,
+  sectionPickMode: false,
+  plan: state.plan?.drawing ? { ...state.plan, drawing: false } : state.plan,
+});
 
 export function createInitialState(model: JnnModel, theme: Theme): AppState {
   const panels = loadPanels();
@@ -327,6 +418,13 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     measureTool: null,
     measureSettings: loadSavedMeasureSettings(),
     measurements: [],
+    dimensions: [],
+    takeoffs: [],
+    viewerMeasurements: [],
+    measureHover: null,
+    dimension: { plane: { kind: 'auto' }, pickingPlane: false, type: 'aligned', chain: false },
+    measureScope: { area: 'storey', volume: 'storey' },
+    viewRanges: loadViewRanges(),
     measurementsVisible: true,
     measurePanelOpen: false,
     savedViews: loadSavedViews(savedViewsKey(models)),
@@ -445,29 +543,41 @@ export function reducer(state: AppState, action: Action): AppState {
         { ...state, projection: 'orthographic', sectionPickMode: false, sectionView: null },
         {
           storeyId: action.storeyId ?? state.selectedStoreyId ?? defaultStorey(state.model.storeys)?.id ?? null,
-          cutHeight: DEFAULT_CUT_HEIGHT,
+          cutHeight: state.viewRanges.plan.above,
+          depth: state.viewRanges.plan.below,
           north: 'project',
           bounds: action.bounds,
           previous: { camera: action.camera, section: state.section, projection: state.projection },
         },
       );
-    case 'setPlan':
-      return state.plan
-        ? withPlan(state, {
-            ...state.plan,
-            storeyId: action.storeyId ?? state.plan.storeyId,
-            cutHeight: action.cutHeight ?? state.plan.cutHeight,
-            north: action.north ?? state.plan.north,
-            drawing: action.drawing ?? state.plan.drawing,
-          })
-        : state;
+    case 'setPlan': {
+      if (!state.plan) return state;
+      const range = { above: action.cutHeight ?? state.plan.cutHeight, below: action.depth ?? state.plan.depth };
+      if (!isRange(range)) return state;
+      const changed = range.above !== state.plan.cutHeight || range.below !== state.plan.depth;
+      return withPlan(changed ? withRanges(state, { plan: range }) : state, {
+        ...state.plan,
+        storeyId: action.storeyId ?? state.plan.storeyId,
+        cutHeight: range.above,
+        depth: range.below,
+        north: action.north ?? state.plan.north,
+        drawing: action.drawing ?? state.plan.drawing,
+      });
+    }
     case 'cutAlongLine': {
       if (!state.plan) return state;
       const { from, to, rotation, bounds, camera } = action;
-      return withSectionView(state, { from, to, rotation, bounds, flipped: false, plan: { ...state.plan, drawing: false, camera } });
+      const depth = state.viewRanges.sectionDepth;
+      return withSectionView(state, { from, to, rotation, bounds, depth, flipped: false, plan: { ...state.plan, drawing: false, camera } });
     }
     case 'flipSectionView':
       return state.sectionView ? withSectionView(state, { ...state.sectionView, flipped: !state.sectionView.flipped }) : state;
+    case 'setSectionDepth': {
+      const next = withRanges(state, { sectionDepth: action.depth });
+      return next.sectionView ? withSectionView(next, { ...next.sectionView, depth: action.depth }) : next;
+    }
+    case 'setBoxRange':
+      return isRange(action.range) ? withRanges(state, { box: action.range }) : state;
     case 'returnToPlan':
       return state.sectionView
         ? withPlan({ ...state, sectionView: null, projection: 'orthographic' }, state.sectionView.plan)
@@ -620,28 +730,49 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case 'setMeasureTool':
       return {
-        ...state,
+        ...(action.tool ? readyToMeasure(state) : state),
         measureTool: action.tool,
         measurePanelOpen: action.tool !== null ? true : state.measurePanelOpen,
+        dimension: { ...state.dimension, pickingPlane: false },
       };
     case 'setMeasureSettings': {
       const nextSettings = { ...state.measureSettings, ...action.settings };
       saveMeasureSettings(nextSettings);
-      return { ...state, measureSettings: nextSettings };
+      return listed({ ...state, measureSettings: nextSettings });
     }
     case 'setMeasurements':
-      return { ...state, measurements: action.items };
+      return listed({ ...state, viewerMeasurements: action.items });
+    case 'addDimension':
+      return listed({ ...state, dimensions: [...state.dimensions, action.dimension] });
+    case 'addTakeoff':
+      return listed({ ...state, takeoffs: [...state.takeoffs.filter((q) => q.id !== action.takeoff.id), action.takeoff] });
+    case 'setDimensionOptions':
+      return { ...state, dimension: { ...state.dimension, ...action.options } };
+    case 'setMeasureScope':
+      return { ...state, measureScope: { ...state.measureScope, ...action.scope } };
+    case 'hoverMeasurement':
+      return state.measureHover === action.id ? state : { ...state, measureHover: action.id };
     case 'clearMeasurements':
-      return { ...state, measurements: [] };
-    case 'deleteMeasurement':
-      return { ...state, measurements: state.measurements.filter((m) => m.id !== action.id) };
+      return { ...state, measurements: [], dimensions: [], takeoffs: [], viewerMeasurements: [], measureHover: null };
+    case 'deleteMeasurement': {
+      const kept = <T extends { id: string }>(list: T[]) => list.filter((m) => m.id !== action.id);
+      return {
+        ...state,
+        measurements: kept(state.measurements),
+        dimensions: kept(state.dimensions),
+        takeoffs: kept(state.takeoffs),
+        viewerMeasurements: kept(state.viewerMeasurements),
+        measureHover: null,
+      };
+    }
     case 'toggleMeasurementsVisible':
       return { ...state, measurementsVisible: !state.measurementsVisible };
     case 'setMeasurePanelOpen':
       return {
-        ...state,
+        ...(action.open ? readyToMeasure(state) : state),
         measurePanelOpen: action.open,
         measureTool: !action.open ? null : (state.measureTool ?? 'length'),
+        dimension: { ...state.dimension, pickingPlane: false },
       };
     case 'setSavedViews': {
       return withSavedViews(state, action.views);
@@ -683,10 +814,7 @@ export function reducer(state: AppState, action: Action): AppState {
         };
       }
       const s = state.model.storeys.find((st) => st.id === action.storeyId);
-      const name = s?.name;
-      const ids = state.model.elements
-        .filter((e) => (name && e.storey === name) || e.storey === action.storeyId)
-        .map((e) => e.id);
+      const ids = elementsOfStorey(state.model.elements, s ?? { id: action.storeyId, name: '' }).map((e) => e.id);
       const nextVis = isolate(ids);
       let nextSection = action.section ?? state.section;
       if (action.applySection && s && !action.section) {

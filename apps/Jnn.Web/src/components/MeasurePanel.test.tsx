@@ -108,6 +108,15 @@ describe('MeasurePanel component', () => {
     expect(mockViewer.clearMeasurements).toHaveBeenCalled();
   });
 
+  it('folds down to the tools, and back', () => {
+    const { getByTestId, queryByTestId, getByRole } = renderWithContext(<MeasurePanel />);
+    fireEvent.click(getByTestId('measure-collapse-btn'));
+    expect(queryByTestId('measure-list')).toBeNull();
+    expect(getByRole('radiogroup')).toBeDefined();
+    fireEvent.click(getByTestId('measure-collapse-btn'));
+    expect(getByTestId('measure-list')).toBeDefined();
+  });
+
   it('dispatches setMeasurePanelOpen false on close button click', () => {
     const { getByTestId, dispatch } = renderWithContext(<MeasurePanel />);
 

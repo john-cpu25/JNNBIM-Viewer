@@ -15,10 +15,10 @@ describe('convertMeasureValue', () => {
     expect(convertMeasureValue(8.1206, 'length', 'm', 3)).toEqual({ value: 8.121, unit: 'm' });
   });
 
-  it('converts area m2 to mm2, cm2, m2', () => {
-    expect(convertMeasureValue(2.5, 'area', 'mm', 0)).toEqual({ value: 2500000, unit: 'mm2' });
-    expect(convertMeasureValue(2.5, 'area', 'cm', 1)).toEqual({ value: 25000, unit: 'cm2' });
-    expect(convertMeasureValue(2.5, 'area', 'm', 2)).toEqual({ value: 2.5, unit: 'm2' });
+  it('keeps areas in m² and volumes in m³, with two decimals or more, whatever the unit of length', () => {
+    expect(convertMeasureValue(1187.8349, 'area', 'mm', 0)).toEqual({ value: 1187.83, unit: 'm2' });
+    expect(convertMeasureValue(271.1171155, 'volume', 'mm', 1)).toEqual({ value: 271.12, unit: 'm3' });
+    expect(convertMeasureValue(271.1171155, 'volume', 'm', 3)).toEqual({ value: 271.117, unit: 'm3' });
   });
 
   it('converts radians to degrees', () => {
@@ -41,6 +41,7 @@ describe('formatMeasure', () => {
   it('formats area and volume with superscripts', () => {
     expect(formatMeasure(15.2, 'm2', 2)).toBe('15.20 m²');
     expect(formatMeasure(3.14, 'm3', 2)).toBe('3.14 m³');
+    expect(formatMeasure(3089.79, 'm3', 0)).toBe('3,089.79 m³');
   });
 });
 
@@ -90,16 +91,22 @@ describe('measure settings persistence', () => {
     expect(settings.snap.vertex).toBe(true);
   });
 
+  it('turns faces and the new snaps on for settings saved before these existed', () => {
+    localStorage.setItem('jnn-measure-settings', JSON.stringify({ unit: 'mm', precision: 1, snap: { vertex: true, edge: true, face: false } }));
+    expect(loadSavedMeasureSettings().snap).toEqual({ vertex: true, edge: true, face: true, middle: true, perpendicular: true });
+  });
+
   it('saves and reloads settings correctly', () => {
     saveMeasureSettings({
       unit: 'm',
       precision: 3,
-      snap: { vertex: true, edge: false, face: true },
+      snap: { vertex: true, edge: false, face: false, middle: true, perpendicular: false },
     });
     const loaded = loadSavedMeasureSettings();
     expect(loaded.unit).toBe('m');
     expect(loaded.precision).toBe(3);
     expect(loaded.snap.edge).toBe(false);
-    expect(loaded.snap.face).toBe(true);
+    expect(loaded.snap.face).toBe(false);
+    expect(loaded.snap.perpendicular).toBe(false);
   });
 });

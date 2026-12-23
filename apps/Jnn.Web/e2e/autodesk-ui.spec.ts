@@ -186,8 +186,8 @@ test('plan: flat view from above that pans but never turns, and gives the 3D vie
   expect(down).toBeCloseTo(1, 6);
   expect(Math.hypot(panned.position[0]! - flat.position[0]!, panned.position[1]! - flat.position[1]!)).toBeGreaterThan(0.5);
 
-  await page.getByTestId('plan-cut-height').fill('2');
-  await page.getByTestId('plan-cut-height').press('Enter');
+  await page.getByTestId('plan-range-above').fill('2000');
+  await page.getByTestId('plan-range-above').press('Enter');
   await expect.poll(async () => (await state(page)).plan.cutHeight).toBe(2);
 
   await page.getByTestId('plan-exit').click();
@@ -304,7 +304,7 @@ test('a view straight at a side is flat, and turning away brings perspective bac
 
 test('a line drawn on the plan opens a flat section, and leads back to the same plan', async ({ page }) => {
   // Software rendering needs over a second for each frame of a flat view: fewer pixels, more patience.
-  test.setTimeout(150_000);
+  test.setTimeout(200_000);
   await page.setViewportSize({ width: 900, height: 620 });
   await page.addInitScript(() => localStorage.setItem('jnn-panels', '{"explorer":false,"properties":false}'));
   await openArch(page);
@@ -347,8 +347,9 @@ test('a line drawn on the plan opens a flat section, and leads back to the same 
 
   await page.getByTestId('section-view-plan').click();
   await expect(page.getByTestId('plan-bar')).toBeVisible({ timeout: 20_000 });
+  // The camera counts as moved once a frame is drawn, which can take half a minute on a busy machine.
   await expect
-    .poll(async () => Math.hypot(...(await camera(page)).position.map((v, i) => v - plan.position[i]!)), { timeout: 30_000 })
+    .poll(async () => Math.hypot(...(await camera(page)).position.map((v, i) => v - plan.position[i]!)), { timeout: 60_000 })
     .toBeLessThan(0.05);
   await page.getByTestId('plan-exit').click();
   await expect.poll(async () => (await camera(page)).projection, { timeout: 30_000 }).toBe('perspective');

@@ -1,19 +1,18 @@
-import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Map as MapIcon, Navigation2, Scissors, X } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { storeyZ } from '../domain/model';
 import { runCommand } from '../lib/commands';
 import { useTranslation } from '../i18n';
 import { cn } from '../lib/cn';
+import type { HeightRange } from '../lib/viewRange';
+import { RangeInputs, RangeMenu } from './RangeInputs';
 import { IconButton } from './ui';
 
-/** Controls of the flat plan: storey, cut height, close. */
+/** Controls of the flat plan: storey, heights shown above and below its floor, close. */
 export function PlanBar() {
   const { state, dispatch, viewer } = useApp();
   const { t } = useTranslation();
   const plan = state.plan!;
-  const [height, setHeight] = useState(String(plan.cutHeight));
-  useEffect(() => setHeight(String(plan.cutHeight)), [plan.cutHeight]);
 
   const rotation = state.model.projectRotation ?? 0;
   const byProject = plan.north === 'project';
@@ -22,11 +21,8 @@ export function PlanBar() {
   const index = storeys.findIndex((s) => s.id === plan.storeyId);
   const go = (step: number) => dispatch({ type: 'setPlan', storeyId: storeys[index + step]!.id });
 
-  const commitHeight = () => {
-    const value = parseFloat(height.replace(',', '.'));
-    if (value >= 0.1 && value <= 20) dispatch({ type: 'setPlan', cutHeight: Math.round(value * 100) / 100 });
-    else setHeight(String(plan.cutHeight));
-  };
+  const range = { above: plan.cutHeight, below: plan.depth };
+  const setRange = ({ above, below }: HeightRange) => dispatch({ type: 'setPlan', cutHeight: above, depth: below });
 
   return (
     <div
@@ -34,7 +30,7 @@ export function PlanBar() {
       className="absolute top-2 left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1 rounded-lg border border-line bg-surface/95 py-1 pr-1 pl-2.5 text-xs shadow-float backdrop-blur"
     >
       <MapIcon size={15} className="shrink-0 text-accent" />
-      <span className="hidden pr-1 font-semibold whitespace-nowrap sm:inline">{t('plan.title')}</span>
+      <span className="hidden pr-1 font-semibold whitespace-nowrap lg:inline">{t('plan.title')}</span>
       {storeys.length > 0 && (
         <>
           <IconButton icon={ArrowDown} label={t('plan.below')} size="sm" disabled={index <= 0} onClick={() => go(-1)} data-testid="plan-below" />
@@ -55,21 +51,9 @@ export function PlanBar() {
           <IconButton icon={ArrowUp} label={t('plan.above')} size="sm" disabled={index < 0 || index === storeys.length - 1} onClick={() => go(1)} data-testid="plan-above" />
         </>
       )}
-      <label className="flex items-center gap-1 pl-1 whitespace-nowrap text-muted" title={t('plan.cutHeightTitle')}>
-        <span className="hidden md:inline">{t('plan.cutHeight')}</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          data-testid="plan-cut-height"
-          aria-label={t('plan.cutHeightTitle')}
-          value={height}
-          onChange={(e) => setHeight(e.target.value)}
-          onBlur={commitHeight}
-          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          className="h-7 w-11 rounded-md border border-line bg-surface px-1.5 text-right font-mono text-[11px] text-ink focus:border-accent focus:outline-none"
-        />
-        m
-      </label>
+      <span className="w-0.5" />
+      <RangeInputs value={range} onChange={setRange} testId="plan" />
+      <RangeMenu value={range} onChange={setRange} />
       {rotation !== 0 && (
         <button
           type="button"
@@ -95,7 +79,7 @@ export function PlanBar() {
         )}
       >
         <Scissors size={13} />
-        <span className="hidden sm:inline">{t('plan.drawSection')}</span>
+        <span className="hidden md:inline">{t('plan.drawSection')}</span>
       </button>
       <IconButton
         icon={X}

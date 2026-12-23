@@ -28,7 +28,7 @@ export function SectionMenu() {
         data-testid="section-menu-btn"
         onClick={() => {
           const r = buttonRef.current!.getBoundingClientRect();
-          setAt({ x: r.left - 90, y: r.top - 276 });
+          setAt({ x: r.left - 90, y: r.top - 306 });
         }}
       />
       {at && (
@@ -37,6 +37,7 @@ export function SectionMenu() {
           onClose={close}
           testId="section-menu"
           items={[
+            { id: 'viewbox', label: t('section.quickViewBox'), onSelect: run('sectionViewBox'), disabled: state.model.elements.length === 0 },
             { id: 'small', label: t('section.quickSmall'), shortcut: 'C', onSelect: run('sectionSmallBox') },
             'divider',
             { id: 'x', label: t('section.quickX'), checked: planeOn('x'), onSelect: run('sectionX') },
