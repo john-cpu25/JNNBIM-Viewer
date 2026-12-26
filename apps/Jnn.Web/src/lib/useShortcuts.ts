@@ -23,9 +23,9 @@ const KEYMAP: Record<string, CommandId> = {
 
 const PRESET_KEYS: Record<string, ViewPreset> = { '1': 'iso', '2': 'top', '3': 'front', '4': 'right', '5': 'back', '6': 'left' };
 
-export function useShortcuts(state: AppState, dispatch: Dispatch<Action>, viewer: ViewerAdapter | null) {
-  const ref = useRef({ state, viewer });
-  ref.current = { state, viewer };
+export function useShortcuts(state: AppState, dispatch: Dispatch<Action>, viewer: ViewerAdapter | null, toggleSplit: (() => void) | null = null) {
+  const ref = useRef({ state, viewer, toggleSplit });
+  ref.current = { state, viewer, toggleSplit };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -57,6 +57,10 @@ export function useShortcuts(state: AppState, dispatch: Dispatch<Action>, viewer
       if (preset) {
         if (!s.plan) v?.setViewPreset(preset);
         e.preventDefault();
+        return;
+      }
+      if (key === 'd') {
+        ref.current.toggleSplit?.();
         return;
       }
       const cmd = KEYMAP[key];

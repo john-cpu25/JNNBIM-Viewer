@@ -234,6 +234,13 @@ export interface ViewerAdapter {
     options?: { append?: boolean; bypassCache?: boolean },
   ): Promise<AdapterResult<{ elementCount: number; bounds: Bounds; model?: JnnModel; fromCache?: boolean }>>;
   removeModel?(modelId: string): AdapterResult;
+  /**
+   * Shows the same models as another viewer, in the same place, without reading the files again.
+   * Models that are here already stay; ones the other does not have are removed.
+   */
+  copyModelsFrom?(source: ViewerAdapter): Promise<AdapterResult>;
+  /** While another view is being worked in, keys are not for this one. */
+  setActive?(active: boolean): void;
   setModelVisibility?(modelId: string, visible: boolean): AdapterResult;
   fitToModel?(modelId: string): AdapterResult;
   /** `rotation`: measure along axes turned by this many degrees, as a section does. */
@@ -300,6 +307,8 @@ export interface ViewerAdapter {
   beginOrbit?(): AdapterResult | void;
 
   setSection(spec: SectionSpec | null): AdapterResult;
+  /** Moves the sides of the section box there is, while one is dragged. `setSection` follows to finish it. */
+  previewSection?(spec: SectionSpec): void;
   setSectionFrameVisible?(visible: boolean): AdapterResult;
 
   /** Colour override; `null` clears highlights. Accepts array of IDs or Map of id->color. Colour is CSS hex. */

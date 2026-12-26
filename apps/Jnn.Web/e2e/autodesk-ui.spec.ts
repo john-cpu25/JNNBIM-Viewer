@@ -329,7 +329,7 @@ test('a line drawn on the plan opens a flat section, and leads back to the same 
   await expect(page.getByTestId('section-bar')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('plan-bar')).toHaveCount(0);
   const drawn = await state(page);
-  expect(drawn.sectionView.rotation).toBeCloseTo(0, 6);
+  expect(drawn.sections[0].rotation).toBeCloseTo(0, 6);
   expect(drawn.selection).toHaveLength(0);
   const view = () =>
     page.evaluate(() => {

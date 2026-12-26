@@ -115,6 +115,10 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - Chọn cấu kiện, đo kích thước, lưu góc nhìn và chụp ảnh vẫn dùng được.
 - **Vẽ mặt cắt (phím `S` khi đang ở mặt bằng):** Bấm 2 điểm để vẽ đường cắt. Đường tự bắt theo trục nhà (0° / 45° / 90°), giữ `Alt` để vẽ góc tự do, `Esc` để hủy. Mũi tên ở hai đầu chỉ hướng nhìn: vẽ từ trái sang phải thì nhìn lên phía trên mặt bằng, như Revit.
 - App mở ngay hình cắt phẳng, rộng bằng đường vừa vẽ. Thanh phía trên có ô **Nhìn sâu** (mm tính từ đường cắt, để trống là nhìn hết nhà), nút **đảo hướng nhìn**, **nhìn thẳng** (sau khi đã xoay), **Về mặt bằng** (hoặc phím `T`) để về đúng chỗ đang xem, và **✕** để về góc nhìn 3D ban đầu.
+- **Crop mặt cắt:** Kéo bốn cạnh của khung nét đứt trên hình cắt. Cạnh trên / dưới tự bắt vào cốt tầng (giữ `Alt` để bỏ bắt), số bên cạnh là bề rộng hoặc chiều cao còn lại (mm). Nút **khung crop** ẩn / hiện khung, nút cạnh đó trả về toàn nhà.
+- **Mặt cắt được tự lưu:** Mỗi đường cắt vẽ xong nằm trong mục **Mặt cắt** của tab **Góc nhìn**, kèm hướng nhìn, độ sâu và crop. Bấm để mở lại, đổi tên hoặc xóa. Danh sách lưu trên trình duyệt theo từng file (hoặc bộ file ghép), tải lại trang vẫn còn.
+- **Ký hiệu mặt cắt:** Các mặt cắt đã lưu hiện trên mọi mặt bằng; bấm vào tên để mở.
+- **Crop mặt bằng:** Bấm nút **khung crop** trên thanh mặt bằng rồi kéo bốn cạnh. Crop giữ nguyên khi đổi tầng, đến khi bấm nút bỏ crop.
 - Bấm `T` lần nữa hoặc nút **✕** để về đúng góc nhìn 3D và mặt cắt trước đó.
 
 ### 2.3. Hộp Cắt 3D & Mặt Cắt Phẳng Nâng Cấp (Mốc 4)
@@ -134,6 +138,14 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - Mới mở web, mô hình luôn có màu xám mặc định. Bấm nút bảng màu trên thanh công cụ hoặc phím `K` để vào chế độ tô màu.
 - Bấm ô màu cạnh từng category để tự chọn màu. Category chưa chọn thì vẫn giữ màu xám. Bấm **✕** ở từng dòng để bỏ màu, hoặc **Bỏ hết màu**.
 - Bấm `K` lần nữa để về màu xám. Các màu đã chọn được nhớ trên trình duyệt, lần sau bật lại là có.
+
+### 2.5. Chia đôi màn hình (phím `D`)
+- Bấm nút hai cột trên thanh trên cùng hoặc phím `D` để mở màn thứ hai cạnh màn đang xem. Kéo vạch giữa để đổi tỉ lệ, bấm đúp để chia đều. Màn hình hẹp thì app tự thu bảng hai bên, đóng màn thứ hai là mở lại.
+- **Riêng từng màn:** góc nhìn, mặt bằng, mặt cắt, ẩn / cô lập, X-ray, tô màu, đo và dim, đi bộ. Màn có **viền cam** là màn đang làm việc; phím tắt, cây mô hình và bảng thuộc tính tác động lên màn đó.
+- **Dùng chung:** các file đang mở, cấu kiện đang chọn (sáng ở cả hai màn), danh sách góc nhìn và mặt cắt, cài đặt.
+- **Vẽ mặt cắt khi đang chia đôi:** Vẽ trên mặt bằng ở một màn, hình cắt mở ở màn kia. Trên mặt bằng, kéo khung của mặt cắt đang mở để đổi hai đầu, dời đường cắt hoặc đổi độ sâu; hình cắt đổi theo ngay.
+- **Tìm cấu kiện ở màn kia:** Bật nút **Tự phóng tới** trên thanh công cụ của một màn, màn đó sẽ tự chạy tới cấu kiện vừa chọn ở màn bên kia.
+- Nút **Đóng màn này** ở cuối thanh công cụ đóng đúng màn đó; màn còn lại giữ nguyên mọi thứ. Không dùng được trên điện thoại.
 
 ---
 

@@ -25,6 +25,7 @@ import {
 import { captureSavedView } from '../lib/captureSavedView';
 import { exportSavedViewsReport } from '../lib/savedViewsReport';
 import { downloadFile } from '../clash/clashExport';
+import { SectionsList } from './SectionsList';
 import { IconButton } from './ui';
 
 export function SavedViewsPanel() {
@@ -175,6 +176,8 @@ export function SavedViewsPanel() {
           />
         </div>
       </div>
+
+      <SectionsList />
 
       {/* Views List */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5 scroll-thin" data-testid="saved-views-list">

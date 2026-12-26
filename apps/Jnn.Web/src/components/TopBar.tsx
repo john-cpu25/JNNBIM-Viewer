@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, FolderPlus, Maximize2, Minimize2, Moon, PanelLeft, PanelRight, Settings, Sun } from 'lucide-react';
+import { Columns2, FolderOpen, FolderPlus, Maximize2, Minimize2, Moon, PanelLeft, PanelRight, Settings, Sun } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import type { Layout } from '../lib/useLayout';
 import { IconButton } from './ui';
@@ -12,7 +12,7 @@ const debugEnabled = () =>
   (import.meta.env.DEV || new URLSearchParams(window.location.search).has('debug'));
 
 export function TopBar({ layout }: { layout: Layout }) {
-  const { state, dispatch, viewer } = useApp();
+  const { state, dispatch, primaryViewer, other, toggleSplit } = useApp();
   const { t, locale, setLocale } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const appendFileInputRef = useRef<HTMLInputElement>(null);
@@ -38,18 +38,18 @@ export function TopBar({ layout }: { layout: Layout }) {
 
   const onLoadSample = () => {
     const url = new URL('./samples/building-arch-2x3.ifc', window.location.href).href;
-    loadIfcFile(url, viewer, dispatch, { append: false });
+    loadIfcFile(url, primaryViewer, dispatch, { append: false });
   };
 
   const onAppendSampleStruct = () => {
     const url = new URL('./samples/building-struct-2x3.ifc', window.location.href).href;
-    loadIfcFile(url, viewer, dispatch, { append: true });
+    loadIfcFile(url, primaryViewer, dispatch, { append: true });
   };
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>, append = false) => {
     const file = e.target.files?.[0];
     if (file) {
-      loadIfcFile(file, viewer, dispatch, { append });
+      loadIfcFile(file, primaryViewer, dispatch, { append });
       e.target.value = '';
     }
   };
@@ -149,6 +149,17 @@ export function TopBar({ layout }: { layout: Layout }) {
           </>
         )}
 
+        {!narrow && (
+          <IconButton
+            icon={Columns2}
+            label={t(other ? 'split.close' : 'split.open')}
+            shortcut="D"
+            active={other !== null}
+            disabled={!toggleSplit}
+            onClick={() => toggleSplit?.()}
+            data-testid="split-btn"
+          />
+        )}
         <IconButton
           icon={isFullscreen ? Minimize2 : Maximize2}
           label={isFullscreen ? t('topbar.exitFullscreen') : t('topbar.fullscreen')}

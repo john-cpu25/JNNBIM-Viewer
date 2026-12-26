@@ -4,10 +4,18 @@ import {
   axisDragParam,
   boxForStorey,
   clampBox,
+  cropSection,
   lineSectionBox,
   lineSectionDirection,
+  MIN_CROP,
+  moveCropEdge,
+  moveSection,
+  planBox,
   planeFromHit,
+  sectionCrop,
+  sectionFootprint,
   sectionLine,
+  uncropSection,
   snapValue,
 } from './sectionMath';
 import { fromTurned, toTurned } from './turnedBounds';
@@ -174,12 +182,64 @@ describe('section line on a plan', () => {
     const from = fromTurned([2, 3, 0], rotation);
     const to = fromTurned([12, 3, 0], rotation);
     const bounds = { min: [-20, -20, 0] as Vec3, max: [20, 20, 9] as Vec3 };
-    const box = lineSectionBox(from, to, rotation, false, bounds);
+    const shape = { from, to, rotation, flipped: false, depth: null, heights: null };
+    const box = lineSectionBox(shape, bounds);
     [2, 3, -1].forEach((v, i) => expect(box.min[i]).toBeCloseTo(v));
     [12, 21, 10].forEach((v, i) => expect(box.max[i]).toBeCloseTo(v));
     // The camera stands on the side that is cut away.
     expect(toTurned(lineSectionDirection(rotation, false), rotation)[1]).toBeCloseTo(-1);
-    expect(lineSectionBox(from, to, rotation, true, bounds).max[1]).toBeCloseTo(3);
+    expect(lineSectionBox({ ...shape, flipped: true }, bounds).max[1]).toBeCloseTo(3);
     expect(toTurned(lineSectionDirection(rotation, true), rotation)[1]).toBeCloseTo(1);
   });
+});
+
+describe('cropping', () => {
+  const bounds: Bounds = { min: [-20, -20, 0], max: [20, 20, 9] };
+  const shape = (rotation: number, over = {}) => ({
+    from: fromTurned([2, 3, 0], rotation), to: fromTurned([12, 3, 0], rotation), rotation, flipped: false, depth: null as number | null, heights: null, ...over,
+  });
+  const near = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 6));
+
+  it('stops a side short of the opposite one', () => {
+    const rect = { min: [0, 0] as [number, number], max: [10, 5] as [number, number] };
+    expect(moveCropEdge(rect, 'left', 4)).toEqual({ min: [4, 0], max: [10, 5] });
+    expect(moveCropEdge(rect, 'left', 40).min[0]).toBeCloseTo(10 - MIN_CROP);
+    expect(moveCropEdge(rect, 'top', -3).max[1]).toBeCloseTo(MIN_CROP);
+    expect(rect).toEqual({ min: [0, 0], max: [10, 5] });
+  });
+
+  it('shows part of a plan', () => {
+    const range = { above: 1.2, below: 1.5 };
+    expect(planBox(3, range, bounds)).toEqual({ min: [-21, -21, 1.5], max: [21, 21, 4.2] });
+    expect(planBox(3, range, bounds, { min: [0, 1], max: [5, 6] })).toEqual({ min: [0, 1, 1.5], max: [5, 6, 4.2] });
+  });
+
+  it.each([0, -6.6786, -120.91])('crops a section sideways by its ends and upwards by its heights, line at %s degrees', (rotation) => {
+    const s = shape(rotation);
+    near([...sectionCrop(s, bounds).min, ...sectionCrop(s, bounds).max], [2, -1, 12, 10]);
+    const wider = { ...s, ...cropSection(s, bounds, 'right', 15) };
+    near([...sectionCrop(wider, bounds).max], [15, 10]);
+    // The cut stays where it was.
+    expect(toTurned(wider.to, rotation)[1]).toBeCloseTo(3, 9);
+    const lower = { ...wider, ...cropSection(wider, bounds, 'top', 4) };
+    near([...sectionCrop(lower, bounds).min, ...sectionCrop(lower, bounds).max], [2, -1, 15, 4]);
+    const whole = { ...lower, ...uncropSection(lower, bounds) };
+    near([...sectionCrop(whole, bounds).min, ...sectionCrop(whole, bounds).max], [-21, -1, 21, 10]);
+  });
+
+  it.each([[false, 'bottom', 'top', 7], [true, 'top', 'bottom', -1]] as const)(
+    'moves the line and the depth from the plan (looking the other way: %s)',
+    (flipped, line, far, deep) => {
+      const s = shape(-6.6786, { flipped, depth: 2 });
+      near(sectionFootprint(s, bounds).min, [2, flipped ? 1 : 3]);
+      const moved = { ...s, ...moveSection(s, bounds, line, 5) };
+      expect(toTurned(moved.from, s.rotation)[1]).toBeCloseTo(5, 9);
+      expect(toTurned(moved.to, s.rotation)[1]).toBeCloseTo(5, 9);
+      expect(moved.depth).toBe(2);
+      expect(moveSection(s, bounds, far, deep)).toEqual({ depth: expect.closeTo(4, 9) });
+      // Pulled past the line it stops in front of it.
+      expect(moveSection(s, bounds, far, flipped ? 8 : 0)).toEqual({ depth: MIN_CROP });
+      expect(moveSection(s, bounds, 'left', 0)).toHaveProperty('from');
+    },
+  );
 });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { storeyZ } from '../domain/model';
+import type { SavedSection } from '../lib/savedSections';
 import { fromTurned, toTurned } from './turnedBounds';
 import type { HeightRange } from '../lib/viewRange';
 import type { Bounds, SectionAxis, Vec3 } from './ViewerAdapter';
@@ -80,6 +81,9 @@ export function planeFromHit(
   return { axis, offset, flipped };
 }
 
+/** Where a drawn section cuts and what it shows. */
+export type SectionShape = Pick<SavedSection, 'from' | 'to' | 'rotation' | 'flipped' | 'depth' | 'heights'>;
+
 type StoreyLike = { elevation: number; z?: number; name?: string };
 
 /** Lowest gap that counts as a real storey: buildings on one site often have levels 0.3 m apart. */
@@ -126,13 +130,42 @@ export const rangeAround = (floorZ: number, { above, below }: HeightRange): [num
   floorZ + (above || FLOOR_MARGIN),
 ];
 
-/** Box over the whole footprint, for a range of heights around a floor: a plan, or the view box of a storey. */
-export function planBox(floorZ: number, range: HeightRange, bounds: Bounds): { min: Vec3; max: Vec3 } {
+/** What a drawing shows, as a rectangle on it: left and bottom, right and top. */
+export interface CropRect {
+  min: [number, number];
+  max: [number, number];
+}
+
+/** Side of a crop rectangle. */
+export type CropEdge = 'left' | 'right' | 'bottom' | 'top';
+
+/** Smallest width and height a crop is dragged to, metres. */
+export const MIN_CROP = 0.3;
+
+/** Moves one side; it stops short of the opposite one. */
+export function moveCropEdge({ min, max }: CropRect, edge: CropEdge, value: number): CropRect {
+  const axis = edge === 'left' || edge === 'right' ? 0 : 1;
+  const low = edge === 'left' || edge === 'bottom';
+  const out: CropRect = { min: [...min], max: [...max] };
+  if (low) out.min[axis] = Math.min(value, max[axis] - MIN_CROP);
+  else out.max[axis] = Math.max(value, min[axis] + MIN_CROP);
+  return out;
+}
+
+/** Room left around the building when nothing is cropped, metres. */
+const MARGIN = 1;
+
+/** Footprint of the whole building, as a plan shows it uncropped. */
+export const wholeFootprint = ({ min, max }: Bounds): CropRect => ({
+  min: [min[0] - MARGIN, min[1] - MARGIN],
+  max: [max[0] + MARGIN, max[1] + MARGIN],
+});
+
+/** Box over the footprint, for a range of heights around a floor: a plan, or the view box of a storey. */
+export function planBox(floorZ: number, range: HeightRange, bounds: Bounds, crop?: CropRect | null): { min: Vec3; max: Vec3 } {
   const [low, high] = rangeAround(floorZ, range);
-  return {
-    min: [bounds.min[0] - 1, bounds.min[1] - 1, low],
-    max: [bounds.max[0] + 1, bounds.max[1] + 1, high],
-  };
+  const { min, max } = crop ?? wholeFootprint(bounds);
+  return { min: [min[0], min[1], low], max: [max[0], max[1], high] };
 }
 
 /** Closer than this to a multiple of 45 degrees from the walls, a drawn section line is meant to be on it. */
@@ -162,19 +195,59 @@ export function sectionLine(from: Vec3, to: Vec3, buildingRotation: number, snap
  * from left to right looks up the sheet; `flipped` looks the other way.
  */
 export function lineSectionBox(
-  from: Vec3,
-  to: Vec3,
-  rotation: number,
-  flipped: boolean,
+  { from, to, rotation, flipped, depth, heights }: SectionShape,
   bounds: Bounds,
-  depth: number | null = null,
 ): { min: Vec3; max: Vec3 } {
   const [x1, y] = toTurned(from, rotation);
   const [x2] = toTurned(to, rotation);
-  const far = depth ? (flipped ? y - depth : y + depth) : flipped ? Math.min(bounds.min[1], y) - 1 : Math.max(bounds.max[1], y) + 1;
+  const far = depth
+    ? flipped ? y - depth : y + depth
+    : flipped ? Math.min(bounds.min[1], y) - MARGIN : Math.max(bounds.max[1], y) + MARGIN;
+  const [low, high] = heights ?? [bounds.min[2] - MARGIN, bounds.max[2] + MARGIN];
+  return { min: [x1, Math.min(y, far), low], max: [x2, Math.max(y, far), high] };
+}
+
+/** What a drawn section shows, seen straight on: along the line and up. */
+export function sectionCrop(s: SectionShape, bounds: Bounds): CropRect {
+  const { min, max } = lineSectionBox(s, bounds);
+  return { min: [min[0], min[2]], max: [max[0], max[2]] };
+}
+
+/** The section with one side of its picture moved. */
+export function cropSection(s: SectionShape, bounds: Bounds, edge: CropEdge, value: number): Partial<SectionShape> {
+  const { min, max } = moveCropEdge(sectionCrop(s, bounds), edge, value);
+  if (edge === 'bottom' || edge === 'top') return { heights: [min[1], max[1]] };
+  const y = toTurned(s.from, s.rotation)[1];
+  return { from: fromTurned([min[0], y, s.from[2]], s.rotation), to: fromTurned([max[0], y, s.to[2]], s.rotation) };
+}
+
+/** Ground a drawn section covers on a plan: along the line, and from the cut to where it stops looking. */
+export function sectionFootprint(s: SectionShape, bounds: Bounds): CropRect {
+  const { min, max } = lineSectionBox(s, bounds);
+  return { min: [min[0], min[1]], max: [max[0], max[1]] };
+}
+
+/**
+ * The section with one side of its ground moved: the ends of the line, the line itself, or how far
+ * it looks. Moving the line keeps the depth when there is one.
+ */
+export function moveSection(s: SectionShape, bounds: Bounds, edge: CropEdge, value: number): Partial<SectionShape> {
+  if (edge === 'left' || edge === 'right') return cropSection(s, bounds, edge, value);
+  const [x1, y, z1] = toTurned(s.from, s.rotation);
+  if ((edge === 'bottom') !== s.flipped) {
+    const x2 = toTurned(s.to, s.rotation)[0];
+    return { from: fromTurned([x1, value, z1], s.rotation), to: fromTurned([x2, value, s.to[2]], s.rotation) };
+  }
+  return { depth: Math.max(MIN_CROP, s.flipped ? y - value : value - y) };
+}
+
+/** Everything again: the whole length and height of the building. The depth stays. */
+export function uncropSection(s: SectionShape, bounds: Bounds): Partial<SectionShape> {
+  const y = toTurned(s.from, s.rotation)[1];
   return {
-    min: [x1, Math.min(y, far), bounds.min[2] - 1],
-    max: [x2, Math.max(y, far), bounds.max[2] + 1],
+    from: fromTurned([bounds.min[0] - MARGIN, y, s.from[2]], s.rotation),
+    to: fromTurned([bounds.max[0] + MARGIN, y, s.to[2]], s.rotation),
+    heights: null,
   };
 }
 

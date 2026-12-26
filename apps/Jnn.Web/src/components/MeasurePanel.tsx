@@ -101,7 +101,7 @@ export function MeasurePanel({ compact = false }: { compact?: boolean }) {
       data-testid="measure-panel"
       className={`absolute left-2 z-20 w-[min(340px,calc(100%-16px))] ${
         // Below the bar of a plan or a section, which is as wide as the view.
-        compact ? 'top-[66px]' : state.plan || state.sectionView ? 'top-14' : 'top-2'
+        compact ? 'top-[66px]' : state.plan ? 'top-14 @max-2xl:top-[88px]' : state.sectionView ? 'top-14' : 'top-2'
       } rounded-lg border border-line bg-surface/95 p-3 shadow-float backdrop-blur space-y-3`}
     >
       {/* Header */}

@@ -295,6 +295,10 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private nav: NavigationSettings = structuredClone(DEFAULT_NAV);
   private anchorRequestId = 0;
   private userControlling = false;
+  /** False while another view is being worked in. */
+  private keysActive = true;
+  /** Last copy of models from another view. */
+  private copying: Promise<unknown> = Promise.resolve();
   /** Setting tự xoay (chỉ nút trên UI đổi được). */
   private autoRotateOn = false;
   private autoRotateRaf: number | null = null;
@@ -328,6 +332,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private sectionGizmo: SectionGizmo | null = null;
   private sectionFrameVisible = true;
   private currentSection: SectionSpec | null = null;
+  private sectionPreviewed = false;
   private pendingFastSpec: SectionSpec | null = null;
   private sectionFastRafId: number | null = null;
   private lastPlaneClickTime = 0;
@@ -929,6 +934,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   private onWindowKeyDown = (ev: KeyboardEvent) => {
+    if (!this.keysActive) return;
     if (this.currentMeasureTool) {
       if (ev.key === 'Enter') {
         if (this.currentMeasureTool === 'area') {
@@ -1698,20 +1704,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
         if (cached && cached.fragBuffer) {
           onProgress?.(25, 'Đang nạp nhanh từ bộ nhớ đệm (IndexedDB)...');
-          if (!options?.append) {
-            for (const [, entry] of this.modelsMap) {
-              this.world.scene.three.remove(entry.model.object);
-              entry.model.dispose();
-            }
-            this.modelsMap.clear();
-            this.snapItems = new Map();
-            this.propertiesCache.clear();
-            if (this.fragments) {
-              this.fragments.core.baseCoordinates = null;
-              this.fragments.baseCoordinationModel = '';
-              this.fragments.baseCoordinationMatrix = new THREE.Matrix4();
-            }
-          }
+          if (!options?.append) this.clearModels();
 
           if (this.fragments) {
             this.fragments.core.settings.autoCoordinate = true;
@@ -1730,12 +1723,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           }
           model.object.updateMatrixWorld?.(true);
 
-          this.activeModel = model;
-          if (this.clipPlanes.length > 0) {
-            model.useClippingPlanes(this.clipPlanes);
-          }
-          this.world.scene.three.add(model.object);
-          this.fragments.core.update(true);
+          this.addToScene(model);
 
           // The same file may be reopened under another name; ids must follow the current model id.
           const jnnModel = {
@@ -1744,18 +1732,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           };
           this.modelsMap.set(name, { model, jnnModel });
           this.parsedModel = jnnModel;
-          await this.measureTurnedBounds();
-          this.updateCombinedBoundsAndFit(true);
-
-          if (this.selection.size > 0) {
-            this.select([...this.selection]);
-          }
-          if (this.visibility.hidden.size > 0 || this.visibility.isolated.size > 0) {
-            this.applyVisibility();
-          }
-          if (this.xray) {
-            this.applyXray();
-          }
+          await this.modelsChanged(true);
           onProgress?.(100, 'Đã mở mô hình từ cache.');
 
           if (typeof performance !== 'undefined' && performance.mark) {
@@ -1777,21 +1754,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
 
       // 2. Cache miss or bypassed: full parse via That Open IFC loader
-      if (!options?.append) {
-        // Clear old models if not in append mode
-        for (const [, entry] of this.modelsMap) {
-          this.world.scene.three.remove(entry.model.object);
-          entry.model.dispose();
-        }
-        this.modelsMap.clear();
-        this.snapItems = new Map();
-        this.propertiesCache.clear();
-        if (this.fragments) {
-          this.fragments.core.baseCoordinates = null;
-          this.fragments.baseCoordinationModel = '';
-          this.fragments.baseCoordinationMatrix = new THREE.Matrix4();
-        }
-      }
+      if (!options?.append) this.clearModels();
 
       // Yield to event loop before the heavy WASM parse (see docs/DUNG_SOM_B2.md)
       await new Promise((r) => setTimeout(r, 0));
@@ -1818,12 +1781,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
       model.object.updateMatrixWorld?.(true);
 
-      this.activeModel = model;
-      if (this.clipPlanes.length > 0) {
-        model.useClippingPlanes(this.clipPlanes);
-      }
-      this.world.scene.three.add(model.object);
-      this.fragments.core.update(true);
+      this.addToScene(model);
 
       onProgress?.(85, 'Đang phân tích cây không gian...');
       const metadata = await model.getMetadata().catch(() => ({}));
@@ -1884,8 +1842,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
       this.modelsMap.set(name, { model, jnnModel });
       this.parsedModel = jnnModel;
-      await this.measureTurnedBounds();
-      this.updateCombinedBoundsAndFit(true);
+      await this.modelsChanged(true);
       this.configureControls();
       if (this.modelBounds && this.world) {
         const sizeX = this.modelBounds.max[0] - this.modelBounds.min[0];
@@ -1893,15 +1850,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         const sizeZ = this.modelBounds.max[2] - this.modelBounds.min[2];
         const diagonal = Math.hypot(sizeX, sizeY, sizeZ);
         this.world.camera.controls.minDistance = Math.max(0.3, diagonal * 0.001);
-      }
-      if (this.selection.size > 0) {
-        this.select([...this.selection]);
-      }
-      if (this.visibility.hidden.size > 0 || this.visibility.isolated.size > 0) {
-        this.applyVisibility();
-      }
-      if (this.xray) {
-        this.applyXray();
       }
 
       // 3. Save converted .frag binary & jnnModel into IndexedDB cache asynchronously
@@ -1947,6 +1895,83 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       const message = err instanceof Error ? err.message : String(err);
       return fail('failed', `Failed to load IFC file "${name}": ${message}`);
     }
+  }
+
+  private clearModels(): void {
+    for (const { model } of this.modelsMap.values()) {
+      this.world?.scene.three.remove(model.object);
+      model.dispose();
+    }
+    this.modelsMap.clear();
+    this.snapItems = new Map();
+    this.propertiesCache.clear();
+    if (!this.fragments) return;
+    this.fragments.core.baseCoordinates = null;
+    this.fragments.baseCoordinationModel = '';
+    this.fragments.baseCoordinationMatrix = new THREE.Matrix4();
+  }
+
+  private addToScene(model: FragmentsModel): void {
+    this.activeModel = model;
+    if (this.clipPlanes.length > 0) model.useClippingPlanes(this.clipPlanes);
+    this.world?.scene.three.add(model.object);
+    void this.fragments?.core.update(true);
+  }
+
+  /** Measures the models again and gives new ones the look the view has. */
+  private async modelsChanged(fitCamera: boolean): Promise<void> {
+    await this.measureTurnedBounds();
+    this.updateCombinedBoundsAndFit(fitCamera);
+    if (this.selection.size > 0) this.select([...this.selection]);
+    if (this.visibility.hidden.size > 0 || this.visibility.isolated.size > 0) this.applyVisibility();
+    if (this.xray) this.applyXray();
+    if (this.elementColors.size > 0) void this.repaint(true);
+  }
+
+  copyModelsFrom(source: ViewerAdapter): Promise<AdapterResult> {
+    if (!(source instanceof ThatOpenViewerAdapter)) return Promise.resolve(fail('unsupported', 'Only a view of the same kind can be copied.'));
+    // One at a time: a second file may be added while the first is still being copied.
+    const copied = this.copying.then(() => this.copyNow(source)).catch((err): AdapterResult => {
+      console.warn('Copying models failed:', err);
+      return fail('failed', err instanceof Error ? err.message : String(err));
+    });
+    this.copying = copied;
+    return copied;
+  }
+
+  private async copyNow(source: ThatOpenViewerAdapter): Promise<AdapterResult> {
+    await this.initializedPromise;
+    if (this.disposed || !this.fragments || !this.world || !source.fragments) return fail('not-loaded', 'Viewer engine is not initialized.');
+    const wasEmpty = this.modelsMap.size === 0;
+    for (const [id, { jnnModel }] of [...this.modelsMap]) {
+      if (source.modelsMap.get(id)?.jnnModel !== jnnModel) this.removeModel(id);
+    }
+    const missing = [...source.modelsMap].filter(([id]) => !this.modelsMap.has(id));
+    if (missing.length === 0) return okVoid;
+
+    // The engine moves the first model close to the origin and places the others by it.
+    const { core } = this.fragments;
+    core.settings.autoCoordinate = true;
+    core.baseCoordinates = source.fragments.core.baseCoordinates ? [...source.fragments.core.baseCoordinates] : null;
+    this.fragments.baseCoordinationModel = source.fragments.baseCoordinationModel;
+    this.fragments.baseCoordinationMatrix = source.fragments.baseCoordinationMatrix.clone();
+    for (const [id, { model: original, jnnModel }] of missing) {
+      const buffer = await original.getBuffer();
+      if (this.disposed) return fail('failed', 'Adapter has been disposed.');
+      const model = await core.load(new Uint8Array(buffer), { modelId: id, camera: this.world.camera.three });
+      if (this.disposed) return fail('failed', 'Adapter has been disposed.');
+      model.object.updateMatrixWorld?.(true);
+      this.addToScene(model);
+      this.modelsMap.set(id, { model, jnnModel });
+      this.parsedModel = jnnModel;
+    }
+    await this.modelsChanged(wasEmpty);
+    return okVoid;
+  }
+
+  setActive(active: boolean): void {
+    this.keysActive = active;
+    if (!active) this.walkActiveKeys.clear();
   }
 
   /** Height of IFC elevation 0 in viewer coordinates: That Open moves models close to the origin. */
@@ -2055,7 +2080,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
           break;
         }
       }
-      if (hasItems && this.planMode) {
+      // Keeps a flat view flat.
+      if (hasItems && (this.planMode || this.faceView)) {
         void this.mergedBoxOf(ids).then((box) => box && this.frameThreeBox(box));
         return okVoid;
       }
@@ -2651,7 +2677,21 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return okVoid;
   }
 
+  previewSection(spec: SectionSpec): void {
+    if (this.currentSection?.kind !== spec.kind || this.clipPlanes.length === 0) return;
+    this.sectionPreviewed = true;
+    this.applySectionPlanesFast(spec);
+  }
+
   setSection(spec: SectionSpec | null, force = false): AdapterResult {
+    // The fill of the cut was left out while the section was dragged, even if it ends where it was.
+    if (this.sectionPreviewed) {
+      force = true;
+      this.sectionPreviewed = false;
+      if (this.sectionFastRafId !== null) cancelAnimationFrame(this.sectionFastRafId);
+      this.sectionFastRafId = null;
+      this.pendingFastSpec = null;
+    }
     if (!force && this.currentSection === spec) return okVoid;
     const sameAxes = (this.currentSection?.rotation ?? 0) === (spec?.rotation ?? 0);
     if (!force && sameAxes && this.currentSection && spec && this.currentSection.kind === spec.kind) {
@@ -3618,7 +3658,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   };
 
   private onWalkKeyDown = (e: KeyboardEvent) => {
-    if (!this.walkMode) return;
+    if (!this.walkMode || !this.keysActive) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     const key = e.key.toLowerCase();

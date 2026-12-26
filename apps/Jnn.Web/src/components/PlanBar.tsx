@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Map as MapIcon, Navigation2, Scissors, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crop, Map as MapIcon, Maximize2, Navigation2, Scissors, X } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { storeyZ } from '../domain/model';
 import { runCommand } from '../lib/commands';
@@ -27,10 +27,10 @@ export function PlanBar() {
   return (
     <div
       data-testid="plan-bar"
-      className="absolute top-2 left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1 rounded-lg border border-line bg-surface/95 py-1 pr-1 pl-2.5 text-xs shadow-float backdrop-blur"
+      className="absolute top-2 left-1/2 z-20 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-line bg-surface/95 py-1 pr-1 pl-2.5 text-xs shadow-float backdrop-blur"
     >
       <MapIcon size={15} className="shrink-0 text-accent" />
-      <span className="hidden pr-1 font-semibold whitespace-nowrap lg:inline">{t('plan.title')}</span>
+      <span className="hidden pr-1 font-semibold whitespace-nowrap @3xl:inline">{t('plan.title')}</span>
       {storeys.length > 0 && (
         <>
           <IconButton icon={ArrowDown} label={t('plan.below')} size="sm" disabled={index <= 0} onClick={() => go(-1)} data-testid="plan-below" />
@@ -64,7 +64,7 @@ export function PlanBar() {
         >
           {/* The needle always points to true north on the sheet. */}
           <Navigation2 size={13} style={{ transform: `rotate(${byProject ? rotation : 0}deg)` }} />
-          <span>{t(byProject ? 'plan.northProject' : 'plan.northTrue')}</span>
+          <span className="hidden @xl:inline">{t(byProject ? 'plan.northProject' : 'plan.northTrue')}</span>
         </button>
       )}
       <button
@@ -79,8 +79,19 @@ export function PlanBar() {
         )}
       >
         <Scissors size={13} />
-        <span className="hidden md:inline">{t('plan.drawSection')}</span>
+        <span className="hidden @2xl:inline">{t('plan.drawSection')}</span>
       </button>
+      <IconButton
+        icon={Crop}
+        label={t(state.cropShown.plan ? 'crop.hide' : 'crop.show')}
+        size="sm"
+        active={state.cropShown.plan}
+        onClick={() => dispatch({ type: 'setCropShown', shown: { plan: !state.cropShown.plan } })}
+        data-testid="plan-crop-toggle"
+      />
+      {state.planCrop && (
+        <IconButton icon={Maximize2} label={t('crop.reset')} size="sm" onClick={() => dispatch({ type: 'setPlanCrop', crop: null })} data-testid="plan-crop-reset" />
+      )}
       <IconButton
         icon={X}
         label={t('plan.exit')}

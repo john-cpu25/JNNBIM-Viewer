@@ -148,25 +148,26 @@ export function Explorer() {
 }
 
 function ModelsPanel() {
-  const { state, dispatch, viewer } = useApp();
+  const { state, dispatch, viewer, other, primaryViewer } = useApp();
   const { t } = useTranslation();
   const appendInputRef = useRef<HTMLInputElement>(null);
 
   const onAppendFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      loadIfcFile(file, viewer, dispatch, { append: true });
+      loadIfcFile(file, primaryViewer, dispatch, { append: true });
       e.target.value = '';
     }
   };
 
   const handleToggleVisible = (modelId: string, currentVisible: boolean) => {
     dispatch({ type: 'toggleModelVisibility', modelId });
-    viewer?.setModelVisibility?.(modelId, !currentVisible);
+    for (const v of [viewer, other?.viewer]) v?.setModelVisibility?.(modelId, !currentVisible);
   };
 
   const handleRemove = (modelId: string, name: string) => {
-    viewer?.removeModel?.(modelId);
+    // The second view follows the list of models.
+    primaryViewer?.removeModel?.(modelId);
     dispatch({ type: 'removeModel', modelId });
     dispatch({ type: 'notify', tone: 'info', text: t('explorer.modelRemoved', { name }) });
   };

@@ -1,4 +1,4 @@
-// Shape of the debug hook installed by Viewport.tsx when `?debug=1` is present.
+// Shape of the debug hook installed by App.tsx when `?debug=1` is present.
 type AdapterResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
 interface JnnDebugViewer {
@@ -16,5 +16,5 @@ interface JnnDebugViewer {
 }
 
 interface Window {
-  __jnn?: { viewer: JnnDebugViewer; getState: () => unknown };
+  __jnn?: { viewer: JnnDebugViewer; getState: () => unknown; panes: { viewer: JnnDebugViewer | null; getState: () => unknown }[] };
 }

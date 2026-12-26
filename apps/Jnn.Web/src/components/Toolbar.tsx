@@ -14,8 +14,10 @@ import {
   Maximize,
   Palette,
   Ruler,
+  ScanSearch,
   Scissors,
   SquareDashed,
+  SquareX,
   View,
   XCircle,
 } from 'lucide-react';
@@ -28,7 +30,7 @@ import { cn } from '../lib/cn';
 import { useTranslation } from '../i18n';
 
 export function Toolbar({ compact }: { compact: boolean }) {
-  const { state, dispatch, viewer } = useApp();
+  const { state, dispatch, viewer, other, toggleSplit } = useApp();
   const { t } = useTranslation();
   const run = (id: CommandId) => runCommand(id, state, dispatch, viewer);
   const inPlan = state.plan !== null;
@@ -173,6 +175,19 @@ export function Toolbar({ compact }: { compact: boolean }) {
       {state.model.storeys.length > 0 && !inPlan && (
         <>
           <LevelsDropdown />
+        </>
+      )}
+      {other && (
+        <>
+          <Divider vertical />
+          <IconButton
+            icon={ScanSearch}
+            label={t(state.followSelection ? 'split.followOn' : 'split.followOff')}
+            active={state.followSelection}
+            onClick={() => dispatch({ type: 'setFollowSelection', on: !state.followSelection })}
+            data-testid="pane-follow"
+          />
+          <IconButton icon={SquareX} label={t('split.closePane')} onClick={() => toggleSplit?.()} data-testid="pane-close" />
         </>
       )}
       {hasSel && (

@@ -3,6 +3,9 @@ import { useApp } from '../state/AppContext';
 import { useTranslation } from '../i18n';
 import { sectionLine } from '../viewer/sectionMath';
 import type { Vec3 } from '../viewer/ViewerAdapter';
+import { nextSectionName, type SavedSection } from '../lib/savedSections';
+import { openSection } from '../lib/commands';
+import { SectionSymbol } from './SectionMarks';
 
 /** Shorter lines are a double click, not a section. */
 const MIN_LENGTH = 0.5;
@@ -11,7 +14,7 @@ const CLICK_PX = 5;
 
 /** Draws a section line on the plan with two clicks. The plan underneath can still be panned and zoomed. */
 export function SectionLineOverlay({ host, onDrawn }: { host: RefObject<HTMLDivElement | null>; onDrawn: () => void }) {
-  const { state, dispatch, viewer } = useApp();
+  const { state, dispatch, viewer, other } = useApp();
   const { t } = useTranslation();
   const [start, setStart] = useState<Vec3 | null>(null);
   const [cursor, setCursor] = useState<{ point: Vec3; free: boolean } | null>(null);
@@ -28,11 +31,24 @@ export function SectionLineOverlay({ host, onDrawn }: { host: RefObject<HTMLDivE
     }
     const { to, rotation, length } = sectionLine(start, point, buildingRotation, !free);
     if (length < MIN_LENGTH) return;
-    const bounds = viewer?.getModelBounds(undefined, rotation);
-    const camera = viewer?.getCamera();
-    if (!bounds?.ok) return;
+    const section: SavedSection = {
+      id: `section-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: nextSectionName(t('sections.base'), state.sections),
+      from: start,
+      to,
+      rotation,
+      flipped: false,
+      depth: state.viewRanges.sectionDepth,
+      heights: null,
+      storeyId: state.plan?.storeyId ?? null,
+    };
     onDrawn();
-    dispatch({ type: 'cutAlongLine', from: start, to, rotation, bounds: bounds.value, camera: camera?.ok ? camera.value : null });
+    dispatch({ type: 'addSection', section });
+    if (other?.viewer) {
+      // The plan stays, with the line on it.
+      dispatch({ type: 'setPlan', drawing: false });
+      openSection(section, other.state, other.dispatch, other.viewer);
+    } else openSection(section, state, dispatch, viewer);
   };
   const ref = useRef({ place, height });
   ref.current = { place, height };
@@ -80,22 +96,7 @@ export function SectionLineOverlay({ host, onDrawn }: { host: RefObject<HTMLDivE
   return (
     <>
       <svg data-testid="section-line" className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-hidden text-accent">
-        {a && b && look && (
-          <>
-            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="currentColor" strokeWidth={2} strokeDasharray="14 4 3 4" />
-            {[a, b].map((p, i) => (
-              <polygon
-                key={i}
-                fill="currentColor"
-                points={[
-                  [p.x + look.x * 18, p.y + look.y * 18],
-                  [p.x + look.y * 8, p.y - look.x * 8],
-                  [p.x - look.y * 8, p.y + look.x * 8],
-                ].join(' ')}
-              />
-            ))}
-          </>
-        )}
+        {a && b && <SectionSymbol a={a} b={b} />}
         {a && <circle cx={a.x} cy={a.y} r={4} fill="currentColor" />}
       </svg>
       {b && look && line && (
@@ -108,7 +109,7 @@ export function SectionLineOverlay({ host, onDrawn }: { host: RefObject<HTMLDivE
       )}
       <div
         data-testid="section-line-hint"
-        className="pointer-events-none absolute top-14 left-1/2 z-20 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-md bg-surface/95 px-3 py-1 text-center text-xs text-ink shadow-float backdrop-blur"
+        className="pointer-events-none absolute top-14 left-1/2 @max-2xl:top-[88px] z-20 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-md bg-surface/95 px-3 py-1 text-center text-xs text-ink shadow-float backdrop-blur"
       >
         {t(start ? 'plan.drawEnd' : 'plan.drawStart')}
       </div>

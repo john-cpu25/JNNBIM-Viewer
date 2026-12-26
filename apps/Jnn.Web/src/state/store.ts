@@ -11,7 +11,8 @@ import {
 } from '../domain/tree';
 import { EMPTY_VISIBILITY, hide, isolate, show, toggleGroup, type VisibilityState } from '../domain/visibility';
 import { boundsOf, isEmpty } from '../domain/bounds';
-import { boxForStorey, cubeAround, lineSectionBox, planBox } from '../viewer/sectionMath';
+import { boxForStorey, cubeAround, lineSectionBox, planBox, type CropRect } from '../viewer/sectionMath';
+import { loadSections, MAX_SECTIONS, mergeSections, saveSections, type SavedSection } from '../lib/savedSections';
 import { turnedBy } from '../viewer/turnedBounds';
 import { dimensionValue, type Dimension, type DimensionType, type WorkPlane } from '../viewer/dimension';
 import {
@@ -69,7 +70,13 @@ export interface AppState {
   /** Side of the small section box, metres. */
   smallBoxSize: number;
   plan: PlanState | null;
+  /** Part of the plans shown, along the building's axes. null: the whole footprint. */
+  planCrop: CropRect | null;
   sectionView: SectionViewState | null;
+  /** Sections drawn on plans, in the order they were drawn. */
+  sections: SavedSection[];
+  /** Whether the frame to crop with is on the drawing. */
+  cropShown: { plan: boolean; section: boolean };
   initialSectionBox: SectionBox | null;
   lastSectionBox: Record<string, SectionBox>;
   lastSectionPlane: Record<string, Extract<SectionSpec, { kind: 'plane' }>>;
@@ -108,6 +115,8 @@ export interface AppState {
   savedViews: SavedView[];
   selectedStoreyId: string | null;
   walkMode: boolean;
+  /** With the screen split: go to what is selected in the other view. */
+  followSelection: boolean;
 }
 
 export interface DimensionOptions {
@@ -154,19 +163,15 @@ export interface PlanState {
   previous: { camera: CameraState | null; section: SectionSpec | null; projection: AppState['projection'] };
 }
 
-/** Flat view of a section drawn on a plan. */
+/** Flat view of a section drawn on a plan. The section itself is in `sections`. */
 export interface SectionViewState {
-  from: Vec3;
-  to: Vec3;
-  /** Direction of the line, degrees from the file's X axis. */
-  rotation: number;
-  flipped: boolean;
+  id: string;
   /** Whole model, along the line. */
   bounds: Bounds;
-  /** How far it looks, metres. null: to the end of the model. */
-  depth: number | null;
-  /** Plan it was drawn on. */
-  plan: PlanState;
+  /** Plan it was opened from in this view, to go back to. */
+  plan: PlanState | null;
+  /** 3D view to go back to. */
+  previous: PlanState['previous'];
 }
 
 export { DEFAULT_CUT_HEIGHT };
@@ -192,8 +197,14 @@ export type Action =
   | { type: 'setSmallBoxSize'; size: number }
   | { type: 'enterPlan'; bounds: Bounds; camera: CameraState | null; storeyId?: string }
   | { type: 'setPlan'; storeyId?: string; cutHeight?: number; depth?: number; north?: PlanState['north']; drawing?: boolean }
-  | ({ type: 'cutAlongLine'; camera: CameraState | null } & Pick<SectionViewState, 'from' | 'to' | 'rotation' | 'bounds'>)
-  | { type: 'flipSectionView' }
+  | { type: 'setPlanCrop'; crop: CropRect | null }
+  | { type: 'setCropShown'; shown: Partial<AppState['cropShown']> }
+  | { type: 'addSection'; section: SavedSection }
+  | { type: 'updateSection'; id: string; patch: Partial<Omit<SavedSection, 'id'>> }
+  | { type: 'deleteSection'; id: string }
+  /** `bounds`: the model along the section's line. `camera`: of the view it takes the place of. */
+  | { type: 'openSection'; id: string; bounds: Bounds; camera: CameraState | null }
+  /** New sections look as deep. */
   | { type: 'setSectionDepth'; depth: number | null }
   | { type: 'setBoxRange'; range: HeightRange }
   | { type: 'returnToPlan' }
@@ -217,6 +228,7 @@ export type Action =
   | { type: 'selectStorey'; storeyId: string | null; ghostOthers?: boolean; applySection?: boolean; section?: SectionSpec }
   | { type: 'setWalkMode'; enabled: boolean }
   | { type: 'toggleWalkMode' }
+  | { type: 'setFollowSelection'; on: boolean }
   | { type: 'toggleGrid' }
   | { type: 'setGridVisible'; visible: boolean }
   | { type: 'setNavigation'; settings: Partial<NavigationSettings> }
@@ -312,18 +324,34 @@ function withSavedViews(state: AppState, views: SavedView[]): AppState {
   return reducer(next, { type: 'notify', tone: 'error', text: translate('savedViews.storageFull', undefined, currentLocale()) });
 }
 
-/** Section box of the plan, kept in step with its storey and cut height. */
+/** The same for the sections drawn on plans. */
+function withSections(state: AppState, sections: SavedSection[]): AppState {
+  const next = { ...state, sections };
+  if (saveSections(savedViewsKey(state.models), sections)) return next;
+  return reducer(next, { type: 'notify', tone: 'error', text: translate('savedViews.storageFull', undefined, currentLocale()) });
+}
+
+/** Section box of the plan, kept in step with its storey, cut height and crop. */
 function withPlan(state: AppState, plan: PlanState): AppState {
   const storey = state.model.storeys.find((s) => s.id === plan.storeyId);
   const floor = storey ? storeyZ(storey) : defaultPlane('z', plan.bounds).offset - DEFAULT_CUT_HEIGHT;
-  const box = planBox(floor, { above: plan.cutHeight, below: plan.depth }, plan.bounds);
+  const box = planBox(floor, { above: plan.cutHeight, below: plan.depth }, plan.bounds, state.planCrop);
   return { ...state, plan, section: { kind: 'box', ...box, ...turnedBy(state.model.projectRotation) } };
 }
 
-/** Section of a line drawn on a plan. It is not remembered as the user's section box. */
-function withSectionView(state: AppState, view: SectionViewState): AppState {
-  const box = lineSectionBox(view.from, view.to, view.rotation, view.flipped, view.bounds, view.depth);
-  return { ...state, plan: null, sectionView: view, section: { kind: 'box', ...box, ...turnedBy(view.rotation) } };
+/** Section looked at, with the model's bounds along its line. */
+export function openedSection(state: Pick<AppState, 'sectionView' | 'sections'>): (SavedSection & { bounds: Bounds }) | null {
+  const { sectionView, sections } = state;
+  const section = sectionView && sections.find((s) => s.id === sectionView.id);
+  return section ? { ...section, bounds: sectionView.bounds } : null;
+}
+
+/** Section box of the drawn section looked at. It is not remembered as the user's section box. */
+function withSectionView(state: AppState): AppState {
+  const section = openedSection(state);
+  // It has been deleted, maybe from another view.
+  if (!section) return reducer(state, { type: 'closeSectionView' });
+  return { ...state, plan: null, section: { kind: 'box', ...lineSectionBox(section, section.bounds), ...turnedBy(section.rotation) } };
 }
 
 function withRanges(state: AppState, ranges: Partial<ViewRanges>): AppState {
@@ -397,7 +425,10 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     sectionPickKind: 'plane',
     smallBoxSize: 4,
     plan: null,
+    planCrop: null,
     sectionView: null,
+    sections: loadSections(savedViewsKey(models)),
+    cropShown: { plan: false, section: true },
     initialSectionBox: null,
     lastSectionBox: {},
     lastSectionPlane: {},
@@ -430,6 +461,7 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     savedViews: loadSavedViews(savedViewsKey(models)),
     selectedStoreyId: null,
     walkMode: false,
+    followSelection: false,
   };
 }
 
@@ -547,7 +579,7 @@ export function reducer(state: AppState, action: Action): AppState {
           depth: state.viewRanges.plan.below,
           north: 'project',
           bounds: action.bounds,
-          previous: { camera: action.camera, section: state.section, projection: state.projection },
+          previous: state.sectionView?.previous ?? { camera: action.camera, section: state.section, projection: state.projection },
         },
       );
     case 'setPlan': {
@@ -564,27 +596,48 @@ export function reducer(state: AppState, action: Action): AppState {
         drawing: action.drawing ?? state.plan.drawing,
       });
     }
-    case 'cutAlongLine': {
-      if (!state.plan) return state;
-      const { from, to, rotation, bounds, camera } = action;
-      const depth = state.viewRanges.sectionDepth;
-      return withSectionView(state, { from, to, rotation, bounds, depth, flipped: false, plan: { ...state.plan, drawing: false, camera } });
+    case 'setPlanCrop': {
+      const next = { ...state, planCrop: action.crop };
+      return next.plan ? withPlan(next, next.plan) : next;
     }
-    case 'flipSectionView':
-      return state.sectionView ? withSectionView(state, { ...state.sectionView, flipped: !state.sectionView.flipped }) : state;
-    case 'setSectionDepth': {
-      const next = withRanges(state, { sectionDepth: action.depth });
-      return next.sectionView ? withSectionView(next, { ...next.sectionView, depth: action.depth }) : next;
+    case 'setCropShown':
+      return { ...state, cropShown: { ...state.cropShown, ...action.shown } };
+    case 'addSection':
+      return withSections(state, [...state.sections.filter((s) => s.id !== action.section.id), action.section].slice(-MAX_SECTIONS));
+    case 'updateSection': {
+      const next = withSections(state, state.sections.map((s) => (s.id === action.id ? { ...s, ...action.patch } : s)));
+      return next.sectionView?.id === action.id ? withSectionView(next) : next;
     }
+    case 'deleteSection': {
+      const next = withSections(state, state.sections.filter((s) => s.id !== action.id));
+      return next.sectionView?.id === action.id ? withSectionView(next) : next;
+    }
+    case 'openSection': {
+      if (!state.sections.some((s) => s.id === action.id)) return state;
+      const { plan, sectionView } = state;
+      return withSectionView({
+        ...state,
+        sectionPickMode: false,
+        sectionView: {
+          id: action.id,
+          bounds: action.bounds,
+          plan: plan ? { ...plan, drawing: false, camera: action.camera } : (sectionView?.plan ?? null),
+          previous: plan?.previous ??
+            sectionView?.previous ?? { camera: action.camera, section: state.section, projection: state.projection },
+        },
+      });
+    }
+    case 'setSectionDepth':
+      return withRanges(state, { sectionDepth: action.depth });
     case 'setBoxRange':
       return isRange(action.range) ? withRanges(state, { box: action.range }) : state;
     case 'returnToPlan':
-      return state.sectionView
+      return state.sectionView?.plan
         ? withPlan({ ...state, sectionView: null, projection: 'orthographic' }, state.sectionView.plan)
         : state;
     case 'closeSectionView': {
       if (!state.sectionView) return state;
-      const { section, projection } = state.sectionView.plan.previous;
+      const { section, projection } = state.sectionView.previous;
       return { ...state, sectionView: null, section, projection };
     }
     case 'exitPlan':
@@ -685,11 +738,13 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         // The new model may reach outside the plan's cut.
         ...(state.plan ? { plan: null, section: state.plan.previous.section } : {}),
-        ...(state.sectionView ? { sectionView: null, section: state.sectionView.plan.previous.section } : {}),
+        ...(state.sectionView ? { sectionView: null, section: state.sectionView.previous.section } : {}),
+        planCrop: null,
         model: combined,
         models: nextModels,
         // Views saved for this set of models earlier, plus the ones made since opening the first model.
         savedViews: mergeSavedViews(state.savedViews, loadSavedViews(savedViewsKey(nextModels))),
+        sections: mergeSections(state.sections, loadSections(savedViewsKey(nextModels))),
         byId,
         trees,
         expanded: { spatial: defaultExpanded(trees.spatial), category: defaultExpanded(trees.category) },
@@ -708,6 +763,9 @@ export function reducer(state: AppState, action: Action): AppState {
         model: combined,
         models: nextModels,
         savedViews: loadSavedViews(savedViewsKey(nextModels)),
+        sections: loadSections(savedViewsKey(nextModels)),
+        // Its place along the line was measured with the model that leaves.
+        ...(state.sectionView ? { sectionView: null, section: state.sectionView.previous.section, projection: state.sectionView.previous.projection } : {}),
         byId,
         trees,
         selection: state.selection.filter((id) => byId.has(id)),
@@ -842,6 +900,8 @@ export function reducer(state: AppState, action: Action): AppState {
         measureTool: action.enabled ? null : state.measureTool,
         measurePanelOpen: action.enabled ? false : state.measurePanelOpen,
       };
+    case 'setFollowSelection':
+      return { ...state, followSelection: action.on };
     case 'toggleWalkMode':
       return {
         ...state,

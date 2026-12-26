@@ -1,6 +1,6 @@
 import type { Dispatch } from 'react';
 import type { Action, AppState } from '../state/store';
-import { DEFAULT_CUT_HEIGHT, defaultPlane, defaultStorey } from '../state/store';
+import { DEFAULT_CUT_HEIGHT, defaultPlane, defaultStorey, openedSection } from '../state/store';
 import { storeyZ } from '../domain/model';
 import { planBox } from '../viewer/sectionMath';
 import { boundsOf, isEmpty, pad } from '../domain/bounds';
@@ -9,6 +9,7 @@ import type { Bounds, ViewerAdapter, ViewerCapability } from '../viewer/ViewerAd
 import { turnedBy } from '../viewer/turnedBounds';
 import { currentLocale, translate } from '../i18n';
 import { captureSavedView } from './captureSavedView';
+import type { SavedSection } from './savedSections';
 
 export type CommandId =
   | 'fit'
@@ -87,6 +88,15 @@ export async function boundsOfIds(
   const own = boundsOf(ids.flatMap((id) => s.byId.get(id) ?? []));
   if (!isEmpty(own)) return own;
   return (await v?.getBoundsOf?.(ids, rotation)) ?? null;
+}
+
+/** Shows a drawn section flat in this view, in place of the plan, section or 3D view it has now. */
+export function openSection(section: SavedSection, s: AppState, dispatch: Dispatch<Action>, v: ViewerAdapter | null): void {
+  const bounds = v?.getModelBounds(undefined, section.rotation);
+  if (!bounds?.ok) return;
+  if (s.walkMode) runCommand('toggleWalk', s, dispatch, v);
+  const camera = v?.getCamera();
+  dispatch({ type: 'openSection', id: section.id, bounds: bounds.value, camera: camera?.ok ? camera.value : null });
 }
 
 /**
@@ -194,11 +204,13 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
       dispatch({ type: 'setSectionPickMode', on: !(s.sectionPickMode && s.sectionPickKind === 'box'), kind: 'box' });
       return;
     case 'togglePlan': {
-      if (s.sectionView) return dispatch({ type: 'returnToPlan' });
+      if (s.sectionView?.plan) return dispatch({ type: 'returnToPlan' });
       if (!s.plan) {
         const camera = v?.getCamera();
         if (s.walkMode) runCommand('toggleWalk', s, dispatch, v);
-        dispatch({ type: 'enterPlan', bounds: boundsOfModel(s, v), camera: camera?.ok ? camera.value : null });
+        // From a section opened elsewhere: the plan it was drawn on.
+        const storeyId = openedSection(s)?.storeyId ?? undefined;
+        dispatch({ type: 'enterPlan', bounds: boundsOfModel(s, v), camera: camera?.ok ? camera.value : null, storeyId });
         return;
       }
       const { camera } = s.plan.previous;
@@ -208,7 +220,7 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
       return;
     }
     case 'closeSectionView': {
-      const camera = s.sectionView?.plan.previous.camera;
+      const camera = s.sectionView?.previous.camera;
       dispatch({ type: 'closeSectionView' });
       if (camera) v?.setCamera(camera);
       return;

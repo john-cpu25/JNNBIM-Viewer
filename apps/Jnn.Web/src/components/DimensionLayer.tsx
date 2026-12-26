@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useApp } from '../state/AppContext';
+import { openedSection } from '../state/store';
 import { useTranslation, type TranslationKey } from '../i18n';
 import { storeyZ } from '../domain/model';
 import { formatMeasure } from '../lib/measure';
@@ -69,7 +70,7 @@ function planeGrid(plane: WorkPlane, half: number, center: Vec3): [Vec3, Vec3][]
 
 /** Dimensions and quantities drawn over the model, and the tool that makes dimensions. */
 export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null> }) {
-  const { state, dispatch, viewer } = useApp();
+  const { state, dispatch, viewer, active: paneActive } = useApp();
   const { t } = useTranslation();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [cursor, setCursor] = useState<{ client: ScreenPoint; scene: SnapScene; around: boolean } | null>(null);
@@ -79,6 +80,7 @@ export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null
   const tool = state.measureTool === 'length' || state.measureTool === 'edge' ? state.measureTool : null;
   const active = tool !== null && !state.walkMode && !!viewer?.snapSceneAt;
   const rotation = state.model.projectRotation ?? 0;
+  const drawn = openedSection(state);
 
   const camera = (): CameraState | null => {
     const c = viewer?.getCamera();
@@ -87,7 +89,7 @@ export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null
 
   /** Plane of the drawing being looked at, or the one the user chose. Null: it follows from the points. */
   const givenPlane = (through?: Vec3): WorkPlane | null => {
-    const { plan, sectionView, section } = state;
+    const { plan, section } = state;
     if (plan && section?.kind === 'box') {
       const storey = state.model.storeys.find((s) => s.id === plan.storeyId);
       const [low, high] = [section.min[2], section.max[2]];
@@ -96,9 +98,9 @@ export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null
     }
     const view = camera();
     const back = view ? unit(sub(view.position, view.target)) : null;
-    if (sectionView) {
-      const normal = lineSectionDirection(sectionView.rotation, sectionView.flipped);
-      if (back && Math.abs(dot(back, normal)) > 0.2) return workPlane(sectionView.from, normal, rotation);
+    if (drawn) {
+      const normal = lineSectionDirection(drawn.rotation, drawn.flipped);
+      if (back && Math.abs(dot(back, normal)) > 0.2) return workPlane(drawn.from, normal, rotation);
     }
     const chosen = options.plane;
     const storey = chosen.kind === 'storey' ? state.model.storeys.find((s) => s.id === chosen.storeyId) : undefined;
@@ -187,13 +189,13 @@ export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null
   };
 
   // ---- pointer and keyboard
-  const live = useRef({ click, draft, options, state });
-  live.current = { click, draft, options, state };
+  const live = useRef({ click, draft, options, paneActive });
+  live.current = { click, draft, options, paneActive };
   // On another drawing or plane the points so far mean something else.
   useEffect(() => {
     setDraft(null);
     setCursor(null);
-  }, [active, tool, state.plan === null, state.plan?.storeyId, state.sectionView, options.plane]);
+  }, [active, tool, state.plan === null, state.plan?.storeyId, state.sectionView?.id, drawn?.flipped, options.plane]);
 
   useEffect(() => {
     const el = host.current;
@@ -256,6 +258,7 @@ export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null
     };
     const key = (e: KeyboardEvent) => {
       const { draft: d, options: o } = live.current;
+      if (!live.current.paneActive) return;
       if (e.key !== 'Escape' && !(e.key === 'Enter' && d?.chain)) return;
       if (!d && !o.pickingPlane && waiting === 0) return;
       round++;

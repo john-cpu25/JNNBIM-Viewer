@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { FolderOpen, Footprints, HelpCircle, Loader2, Pause, RotateCw } from 'lucide-react';
 import type { JnnModel } from '../domain/model';
 import { ThreeViewerAdapter } from '../viewer/ThreeViewerAdapter';
@@ -7,7 +7,7 @@ import type { AdapterResult, Vec3, ViewerAdapter } from '../viewer/ViewerAdapter
 import { cubeAround, lineSectionDirection, planeFromHit } from '../viewer/sectionMath';
 import { toTurned, turnedBy } from '../viewer/turnedBounds';
 import { useApp } from '../state/AppContext';
-import type { SectionViewState } from '../state/store';
+import { openedSection, type AppState } from '../state/store';
 import { Toolbar } from './Toolbar';
 import { ViewCube } from './ViewCube';
 import { SectionPanel } from './SectionPanel';
@@ -22,17 +22,12 @@ import { elementColors } from '../lib/categoryColors';
 import { PlanBar } from './PlanBar';
 import { SectionBar } from './SectionBar';
 import { SectionLineOverlay } from './SectionLineOverlay';
+import { PlanCrop, SectionCrop } from './CropFrame';
+import { SectionMarks } from './SectionMarks';
 import { cn } from '../lib/cn';
 import { useTranslation } from '../i18n';
 
-declare global {
-  interface Window {
-    /** Test/debug hook — only installed in dev builds or with `?debug=1`. */
-    __jnn?: { viewer: ViewerAdapter; getState: () => unknown };
-  }
-}
-
-const debugEnabled = () => import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
+export const debugEnabled = () => import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
 const isFpsDebugEnabled = () => {
   if (typeof window === 'undefined') return false;
@@ -44,24 +39,42 @@ export const isSampleMode = () => {
   return new URLSearchParams(window.location.search).get('sample') === '1' || import.meta.env.MODE === 'test';
 };
 
-const lookAtSection = (viewer: ViewerAdapter | null, view: SectionViewState) =>
-  viewer?.lookFrom?.(lineSectionDirection(view.rotation, view.flipped), {
-    stayFlat: view.plan.previous.projection === 'orthographic',
-  });
+const lookAtSection = (viewer: ViewerAdapter | null, state: AppState) => {
+  const section = openedSection(state);
+  return section
+    ? viewer?.lookFrom?.(lineSectionDirection(section.rotation, section.flipped), {
+        stayFlat: state.sectionView!.previous.projection === 'orthographic',
+      })
+    : undefined;
+};
 
-export function Viewport({ model, onViewer, compact }: { model: JnnModel; onViewer: (v: ViewerAdapter | null) => void; compact: boolean }) {
-  const { state, dispatch, viewer } = useApp();
+/** Remembered: what happens in one view does not draw the other one again. */
+export const Viewport = memo(function Viewport({
+  model,
+  onViewer,
+  compact,
+  source = null,
+}: {
+  model: JnnModel;
+  onViewer: (v: ViewerAdapter | null) => void;
+  compact: boolean;
+  /** Viewer to take the models from: this is the second view of the same ones. */
+  source?: ViewerAdapter | null;
+}) {
+  const { state, dispatch, viewer, primaryViewer, active, selectedElsewhere } = useApp();
   const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const sourceRef = useRef(source);
   /** The viewer reports a click a moment after it: by then the drawing may be over. */
   const lineDrawnAt = useRef(-Infinity);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [convertStatus, setConvertStatus] = useState<string>('');
   const [showNavHelp, setShowNavHelp] = useState(false);
   const [dragValueLabel, setDragValueLabel] = useState<string | null>(null);
@@ -173,16 +186,29 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
         if (r.ok) {
           setStatus('ready');
           onViewer(adapter);
-          if (debugEnabled()) window.__jnn = { viewer: adapter, getState: () => stateRef.current };
         } else {
           setStatus('error');
           setError(r.message);
         }
       });
+    } else if (sourceRef.current?.copyModelsFrom && adapter.copyModelsFrom) {
+      const from = sourceRef.current;
+      void adapter.copyModelsFrom(from).then((r) => {
+        if (cancelled) return;
+        if (!r.ok) {
+          setStatus('error');
+          setError(r.message);
+          return;
+        }
+        // Starts from where the other view looks, unless that is a drawing.
+        const camera = from.getCamera();
+        if (camera.ok && camera.value.projection === 'perspective') adapter.setCamera(camera.value);
+        setStatus('ready');
+        onViewer(adapter);
+      });
     } else {
       setStatus('ready');
       onViewer(adapter);
-      if (debugEnabled()) window.__jnn = { viewer: adapter, getState: () => stateRef.current };
     }
 
     return () => {
@@ -194,7 +220,6 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
       offProjection();
       onViewer(null);
       adapter.dispose();
-      if (window.__jnn?.viewer === adapter) delete window.__jnn;
     };
   }, [sample, dispatch, onViewer]);
 
@@ -205,6 +230,18 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     }
   }, [sample, viewer, model]);
 
+  // The second view follows the files that are opened and closed.
+  useEffect(() => {
+    if (!viewer?.copyModelsFrom || !primaryViewer || viewer === primaryViewer) return;
+    // Mostly there is nothing to copy.
+    const timer = setTimeout(() => setCopying(true), 250);
+    void viewer.copyModelsFrom(primaryViewer).then((r) => {
+      clearTimeout(timer);
+      setCopying(false);
+      if (!r.ok) dispatch({ type: 'notify', tone: 'warning', text: r.message });
+    });
+  }, [viewer, primaryViewer, state.models, dispatch]);
+
   // State → viewer synchronisation. Each effect reports adapter failures.
   const report = (r: AdapterResult | undefined) => {
     if (r && !r.ok && r.code !== 'unsupported') {
@@ -213,14 +250,17 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
   };
   useEffect(() => report(viewer?.select(state.selection)), [viewer, state.selection]);
   useEffect(() => {
+    if (selectedElsewhere && state.followSelection && state.selection.length > 0) viewer?.fitToView(state.selection);
+  }, [viewer, selectedElsewhere, state.followSelection, state.selection]);
+  useEffect(() => viewer?.setActive?.(active), [viewer, active]);
+  useEffect(() => {
     if (!viewer) return;
     report(viewer.setHidden([...state.visibility.hidden]));
     report(viewer.isolate([...state.visibility.isolated]));
   }, [viewer, state.visibility]);
   useEffect(() => report(viewer?.setSection(state.section)), [viewer, state.section]);
   const inPlan = state.plan !== null;
-  const { sectionView } = state;
-  const flatSection = sectionView !== null;
+  const flatSection = state.sectionView !== null;
   useEffect(
     () => report(viewer?.setSectionFrameVisible?.(state.sectionFrameVisible && !inPlan && !flatSection)),
     [viewer, state.sectionFrameVisible, inPlan, flatSection],
@@ -259,10 +299,12 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
   // After the section effect: the plan is framed to what the section leaves visible.
   const planRotation = state.plan?.north === 'project' ? (state.model.projectRotation ?? 0) : 0;
   useEffect(() => report(viewer?.setPlanMode?.(inPlan, planRotation, stateRef.current.plan?.camera)), [viewer, inPlan, planRotation]);
-  // Also after the section effect, for the same reason.
+  // Also after the section effect, for the same reason. Cropping leaves the view where it is.
+  const sectionId = state.sectionView?.id;
+  const sectionFlipped = openedSection(state)?.flipped;
   useEffect(() => {
-    if (sectionView) report(lookAtSection(viewer, sectionView));
-  }, [viewer, sectionView]);
+    if (sectionId) report(lookAtSection(viewer, stateRef.current));
+  }, [viewer, sectionId, sectionFlipped]);
   useEffect(() => {
     viewer?.setNavigationSettings?.(state.navigation);
   }, [viewer, state.navigation]);
@@ -326,7 +368,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     if (file) {
       setIsConverting(true);
       setConvertStatus(t('viewport.loadingDropFile'));
-      await loadIfcFile(file, viewer, dispatch, {
+      await loadIfcFile(file, primaryViewer, dispatch, {
         onProgress: (pct, msg) => setConvertStatus(`${msg || t('viewport.processing')} (${pct.toFixed(0)}%)`),
       });
       setIsConverting(false);
@@ -338,7 +380,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     if (file) {
       setIsConverting(true);
       setConvertStatus(t('viewport.readingIfc'));
-      await loadIfcFile(file, viewer, dispatch, {
+      await loadIfcFile(file, primaryViewer, dispatch, {
         onProgress: (pct, msg) => setConvertStatus(`${msg || t('viewport.processing')} (${pct.toFixed(0)}%)`),
       });
       setIsConverting(false);
@@ -350,7 +392,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
     setIsConverting(true);
     setConvertStatus(t('viewport.converting'));
     const url = new URL(samplePath, window.location.href).href;
-    await loadIfcFile(url, viewer, dispatch, {
+    await loadIfcFile(url, primaryViewer, dispatch, {
       onProgress: (pct, msg) => setConvertStatus(`${msg || t('viewport.converting')} (${pct.toFixed(0)}%)`),
     });
     setIsConverting(false);
@@ -380,7 +422,15 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
       {status === 'loading' && (
         <div className="absolute inset-0 grid place-items-center text-muted">
           <div className="flex items-center gap-2 text-sm">
-            <Loader2 className="animate-spin" size={16} /> {t('common.loading')}
+            <Loader2 className="animate-spin" size={16} /> {t(source ? 'split.copying' : 'common.loading')}
+          </div>
+        </div>
+      )}
+
+      {copying && status === 'ready' && (
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 z-30 flex justify-center">
+          <div className="flex items-center gap-2 rounded-md bg-surface/95 px-3 py-1.5 text-xs text-ink shadow-float">
+            <Loader2 className="animate-spin" size={14} /> {t('split.copying')}
           </div>
         </div>
       )}
@@ -410,7 +460,10 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
           {!compact && !isNarrow && !inPlan && <ViewCube />}
           {inPlan && <PlanBar />}
           {state.plan?.drawing && <SectionLineOverlay host={hostRef} onDrawn={() => (lineDrawnAt.current = performance.now())} />}
-          {flatSection && <SectionBar onLookStraight={() => report(lookAtSection(viewer, sectionView))} />}
+          {inPlan && <SectionMarks />}
+          {inPlan && state.cropShown.plan && !state.plan?.drawing && <PlanCrop />}
+          {flatSection && state.cropShown.section && <SectionCrop />}
+          {flatSection && <SectionBar onLookStraight={() => report(lookAtSection(viewer, state))} />}
           {!showEmptyState && !inPlan && viewer?.capabilities.has('autoRotate') && (
             <button
               type="button"
@@ -597,7 +650,7 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
           {hovered && !compact && !state.plan?.drawing && (
             <div className={cn(
                 'pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-md bg-surface/90 px-2.5 py-1 text-xs text-muted shadow-float backdrop-blur',
-                inPlan || flatSection ? 'top-14' : 'top-3',
+                inPlan ? 'top-14 @max-2xl:top-[88px]' : flatSection ? 'top-14' : 'top-3',
               )}>
               <span className="text-ink">{hovered.category}</span> · {hovered.name}
             </div>
@@ -655,4 +708,4 @@ export function Viewport({ model, onViewer, compact }: { model: JnnModel; onView
       )}
     </div>
   );
-}
+});
