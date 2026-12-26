@@ -55,7 +55,7 @@ export function useShortcuts(state: AppState, dispatch: Dispatch<Action>, viewer
       const { state: s, viewer: v } = ref.current;
       const preset = PRESET_KEYS[key];
       if (preset) {
-        if (!s.plan) v?.setViewPreset(preset);
+        if (!s.plan && !s.sectionView) v?.setViewPreset(preset);
         e.preventDefault();
         return;
       }

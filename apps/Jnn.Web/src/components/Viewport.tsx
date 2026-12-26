@@ -261,6 +261,8 @@ export const Viewport = memo(function Viewport({
   useEffect(() => report(viewer?.setSection(state.section)), [viewer, state.section]);
   const inPlan = state.plan !== null;
   const flatSection = state.sectionView !== null;
+  /** Flat, and nothing turns it. */
+  const onDrawing = inPlan || flatSection;
   useEffect(
     () => report(viewer?.setSectionFrameVisible?.(state.sectionFrameVisible && !inPlan && !flatSection)),
     [viewer, state.sectionFrameVisible, inPlan, flatSection],
@@ -299,6 +301,7 @@ export const Viewport = memo(function Viewport({
   // After the section effect: the plan is framed to what the section leaves visible.
   const planRotation = state.plan?.north === 'project' ? (state.model.projectRotation ?? 0) : 0;
   useEffect(() => report(viewer?.setPlanMode?.(inPlan, planRotation, stateRef.current.plan?.camera)), [viewer, inPlan, planRotation]);
+  useEffect(() => report(viewer?.setFlatSection?.(flatSection)), [viewer, flatSection]);
   // Also after the section effect, for the same reason. Cropping leaves the view where it is.
   const sectionId = state.sectionView?.id;
   const sectionFlipped = openedSection(state)?.flipped;
@@ -357,6 +360,8 @@ export const Viewport = memo(function Viewport({
 
   // Drag and drop handler
   const handleDragOver = (e: React.DragEvent) => {
+    // A saved view on its way to a folder is no file.
+    if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     setIsDragging(true);
   };
@@ -457,14 +462,14 @@ export const Viewport = memo(function Viewport({
 
       {status === 'ready' && (
         <>
-          {!compact && !isNarrow && !inPlan && <ViewCube />}
+          {!compact && !isNarrow && !onDrawing && <ViewCube />}
           {inPlan && <PlanBar />}
           {state.plan?.drawing && <SectionLineOverlay host={hostRef} onDrawn={() => (lineDrawnAt.current = performance.now())} />}
           {inPlan && <SectionMarks />}
           {inPlan && state.cropShown.plan && !state.plan?.drawing && <PlanCrop />}
           {flatSection && state.cropShown.section && <SectionCrop />}
           {flatSection && <SectionBar onLookStraight={() => report(lookAtSection(viewer, state))} />}
-          {!showEmptyState && !inPlan && viewer?.capabilities.has('autoRotate') && (
+          {!showEmptyState && !onDrawing && viewer?.capabilities.has('autoRotate') && (
             <button
               type="button"
               data-testid="auto-rotate-btn"
@@ -484,7 +489,7 @@ export const Viewport = memo(function Viewport({
             </button>
           )}
           {state.section && !inPlan && !flatSection && <SectionPanel compact={compact} />}
-          {state.colorFilter && !showEmptyState && <ColorFilterPanel belowCube={!compact && !isNarrow && !inPlan} />}
+          {state.colorFilter && !showEmptyState && <ColorFilterPanel belowCube={!compact && !isNarrow && !onDrawing} />}
           <DimensionLayer host={hostRef} />
           {state.measurePanelOpen && <MeasurePanel compact={compact} />}
           {state.walkMode && (

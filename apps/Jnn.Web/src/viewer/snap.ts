@@ -140,3 +140,82 @@ export function cutPolygon(points: readonly Vec3[], { n, d }: { n: Vec3; d: numb
   for (let i = 0; i + 1 < hits.length; i += 2) if (distance(hits[i]!, hits[i + 1]!) > 1e-4) out.push([hits[i]!, hits[i + 1]!]);
   return out;
 }
+
+/** Metres between two points that are the same one, computed twice. */
+const SAME = 5e-5;
+/** Side of the cubes points are looked up in, metres. */
+const CELL = 1e-3;
+/** Metres a point may lie beside a line and still be on it. */
+const STRAIGHT = 2e-4;
+
+/** Numbers points so that those in the same place get the same number. */
+function pointNumbers(): { of(p: Vec3): number; at: Vec3[] } {
+  const at: Vec3[] = [];
+  const cells = new Map<number, number[]>();
+  const cell = (x: number, y: number, z: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0;
+  /** Cubes a point may have been put in: its own, and the next one when it lies at the side of it. */
+  const near = (v: number): number[] => {
+    const own = Math.floor(v / CELL);
+    const into = v - own * CELL;
+    return into < SAME ? [own, own - 1] : into > CELL - SAME ? [own, own + 1] : [own];
+  };
+  return {
+    at,
+    of(p) {
+      const [xs, ys, zs] = [near(p[0]), near(p[1]), near(p[2])];
+      for (const x of xs)
+        for (const y of ys)
+          for (const z of zs) for (const i of cells.get(cell(x, y, z)) ?? []) if (distance(at[i]!, p) < SAME) return i;
+      const key = cell(xs[0]!, ys[0]!, zs[0]!);
+      const list = cells.get(key);
+      if (list) list.push(at.length);
+      else cells.set(key, [at.length]);
+      return at.push(p) - 1;
+    },
+  };
+}
+
+/**
+ * Lines made of pieces put together again, each once. Pieces are joined where two meet in a straight
+ * line and nothing else does: where a third one ends there is a corner of something.
+ */
+export function joinLines(pieces: readonly [Vec3, Vec3][]): [Vec3, Vec3][] {
+  const numbers = pointNumbers();
+  const lines: [number, number][] = [];
+  const known = new Set<string>();
+  for (const [p, q] of pieces) {
+    const [a, b] = [numbers.of(p), numbers.of(q)];
+    const key = a < b ? `${a},${b}` : `${b},${a}`;
+    if (a === b || known.has(key)) continue;
+    known.add(key);
+    lines.push([a, b]);
+  }
+  const { at } = numbers;
+  const ending: number[][] = at.map(() => []);
+  lines.forEach(([a, b], i) => {
+    ending[a]!.push(i);
+    ending[b]!.push(i);
+  });
+  const used = new Set<number>();
+  /** Follows the line from `start` past `end` for as long as it goes straight on. */
+  const follow = (start: number, end: number, line: number): number => {
+    for (;;) {
+      const next = ending[end]!.length === 2 ? ending[end]!.find((i) => i !== line)! : -1;
+      if (next < 0 || used.has(next)) return end;
+      const far = lines[next]![0] === end ? lines[next]![1] : lines[next]![0];
+      const [s, m, f] = [at[start]!, at[end]!, at[far]!];
+      const whole = sub(f, s);
+      const l2 = dot(whole, whole);
+      const t = l2 > 0 ? dot(sub(m, s), whole) / l2 : -1;
+      if (t <= 0 || t >= 1 || distance(along(s, whole, t), m) > STRAIGHT) return end;
+      used.add(next);
+      [end, line] = [far, next];
+    }
+  };
+  return lines.flatMap(([a, b], i): [Vec3, Vec3][] => {
+    if (used.has(i)) return [];
+    used.add(i);
+    const end = follow(a, b, i);
+    return [[at[follow(end, a, i)]!, at[end]!]];
+  });
+}

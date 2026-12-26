@@ -114,9 +114,11 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - **Hướng Bắc:** File xuất từ Revit theo *Shared Coordinates* bị xoay theo Bắc thực, nên nhà nằm nghiêng. Mặt bằng mặc định đặt thẳng theo **Bắc dự án**; bấm nút hướng Bắc trên thanh để chuyển sang **Bắc thực**. Mũi tên trên nút luôn chỉ Bắc thực.
 - Chọn cấu kiện, đo kích thước, lưu góc nhìn và chụp ảnh vẫn dùng được.
 - **Vẽ mặt cắt (phím `S` khi đang ở mặt bằng):** Bấm 2 điểm để vẽ đường cắt. Đường tự bắt theo trục nhà (0° / 45° / 90°), giữ `Alt` để vẽ góc tự do, `Esc` để hủy. Mũi tên ở hai đầu chỉ hướng nhìn: vẽ từ trái sang phải thì nhìn lên phía trên mặt bằng, như Revit.
-- App mở ngay hình cắt phẳng, rộng bằng đường vừa vẽ. Thanh phía trên có ô **Nhìn sâu** (mm tính từ đường cắt, để trống là nhìn hết nhà), nút **đảo hướng nhìn**, **nhìn thẳng** (sau khi đã xoay), **Về mặt bằng** (hoặc phím `T`) để về đúng chỗ đang xem, và **✕** để về góc nhìn 3D ban đầu.
+- App mở ngay hình cắt phẳng, rộng bằng đường vừa vẽ. Thanh phía trên có ô **Nhìn sâu** (mm tính từ đường cắt, để trống là nhìn hết nhà), nút **đảo hướng nhìn**, **xem trọn mặt cắt**, **Về mặt bằng** (hoặc phím `T`) để về đúng chỗ đang xem, và **✕** để về góc nhìn 3D ban đầu.
+- **Mặt cắt luôn phẳng:** Kéo chuột chỉ di chuyển bản vẽ, không xoay thành 3D, và không có ViewCube. Muốn nhìn mặt cắt trong 3D thì dùng hộp cắt ở mục 2.3.
+- **Bấm và dim ngay trên nét cắt:** Phần bị cắt (tô đậm) chọn được, bắt điểm được và sáng cam khi được chọn, kể cả khi chọn ở màn bên kia.
 - **Crop mặt cắt:** Kéo bốn cạnh của khung nét đứt trên hình cắt. Cạnh trên / dưới tự bắt vào cốt tầng (giữ `Alt` để bỏ bắt), số bên cạnh là bề rộng hoặc chiều cao còn lại (mm). Nút **khung crop** ẩn / hiện khung, nút cạnh đó trả về toàn nhà.
-- **Mặt cắt được tự lưu:** Mỗi đường cắt vẽ xong nằm trong mục **Mặt cắt** của tab **Góc nhìn**, kèm hướng nhìn, độ sâu và crop. Bấm để mở lại, đổi tên hoặc xóa. Danh sách lưu trên trình duyệt theo từng file (hoặc bộ file ghép), tải lại trang vẫn còn.
+- **Mặt cắt được tự lưu:** Mỗi đường cắt vẽ xong nằm trong cây của tab **Góc nhìn** (mục 10.1), kèm hướng nhìn, độ sâu và crop. Bấm để mở lại, đổi tên hoặc xóa. Danh sách lưu trên trình duyệt theo từng file (hoặc bộ file ghép), tải lại trang vẫn còn.
 - **Ký hiệu mặt cắt:** Các mặt cắt đã lưu hiện trên mọi mặt bằng; bấm vào tên để mở.
 - **Crop mặt bằng:** Bấm nút **khung crop** trên thanh mặt bằng rồi kéo bốn cạnh. Crop giữ nguyên khi đổi tầng, đến khi bấm nút bỏ crop.
 - Bấm `T` lần nữa hoặc nút **✕** để về đúng góc nhìn 3D và mặt cắt trước đó.
@@ -269,7 +271,7 @@ Nhấn phím tắt **`M`** hoặc nhấp vào biểu tượng chiếc thước k
 Diện tích và thể tích luôn tính bằng m² và m³, từ hình khối trong file IFC. Khi mở nhiều file, bấm vào cấu kiện chỉ lấy tầng của file chứa nó, nên tường trong bản shop drawing không bị cộng hai lần.
 
 ### 9.1b. Mặt phẳng dim, kiểu dim và dim chuỗi
-- **Mặt phẳng dim:** Ở mặt bằng và mặt cắt, dim nằm trên chính bản vẽ đang mở. Trong 3D có ba cách: **Tự động** (mặt đang nhìn thẳng, hoặc mặt phẳng của nhà đi qua hai điểm), **Chọn mặt** (bấm vào một mặt cấu kiện) và **Theo tầng**. Lưới màu cam cho thấy mặt phẳng đang chọn.
+- **Mặt phẳng dim:** Ở mặt bằng và mặt cắt, dim nằm trên chính bản vẽ đang mở và bắt được các góc, cạnh của nét cắt. Trong 3D có ba cách: **Tự động** (mặt đang nhìn thẳng, hoặc mặt phẳng của nhà đi qua hai điểm), **Chọn mặt** (bấm vào một mặt cấu kiện) và **Theo tầng**. Lưới màu cam cho thấy mặt phẳng đang chọn.
 - **Thẳng hàng / Ngang, đứng:** Đo theo đường nối hai điểm, hoặc theo phương ngang / đứng của nhà tùy chỗ đặt đường dim.
 - **Dim chuỗi:** Bấm tiếp các điểm sau trên cùng một đường dim, `Esc` để kết thúc.
 - Đường dim tự bắt thẳng hàng với dim đã có gần đó. Dim có trong ảnh chụp màn hình, ảnh góc nhìn đã lưu và báo cáo. Dim không lưu lại khi tải lại trang.
@@ -291,7 +293,9 @@ Diện tích và thể tích luôn tính bằng m² và m³, từ hình khối t
 ## 10. BỘ CÔNG CỤ CHUYÊN NGHIỆP KIỂU AUTODESK VIEWER (MỐC 5)
 
 ### 10.1. Lưu và Khôi phục Góc nhìn (Saved Views / Viewpoints)
-- **Truy cập:** Mở tab **"Góc nhìn"** (biểu tượng thẻ đánh dấu `Bookmark`) tại thanh công cụ bên phải.
+- **Truy cập:** Mở tab **"Góc nhìn"** ở bảng bên phải. Góc nhìn và mặt cắt nằm chung một cây.
+- **Thư mục:** Nút **Tạo thư mục** ở phía trên. Đưa chuột vào một thư mục để lưu góc nhìn hiện tại vào đó, tạo thư mục con, đổi tên hoặc xóa. Xóa thư mục không xóa những gì bên trong.
+- **Sắp xếp:** Kéo thả góc nhìn, mặt cắt hoặc cả thư mục vào thư mục khác, hoặc chọn trong ô **Thư mục** ở cuối bảng. Cái chưa xếp nằm ở hai nhóm **Góc nhìn** và **Mặt cắt** cuối cây.
 - **Lưu góc nhìn (+ Lưu góc nhìn hiện tại):** Hệ thống tự động trích xuất:
   - Vị trí và hướng nhìn camera (Perspective / Orthographic).
   - Trạng thái mặt cắt Section (Section Box / Plane).
@@ -299,12 +303,12 @@ Diện tích và thể tích luôn tính bằng m² và m³, từ hình khối t
   - Chế độ trong suốt X-ray.
   - **Ảnh chụp khung nhìn** gắn kèm góc nhìn, dùng cho cả báo cáo.
 - **Lưu nhanh:** Phím `V`, nút trên thanh công cụ, hoặc menu chuột phải.
-- **Ghi chú & báo cáo:** Mỗi góc nhìn có ô ghi chú. Nút **Xuất báo cáo HTML** tạo một file gồm ảnh, mặt cắt, trạng thái ẩn / hiện và ghi chú của mọi góc nhìn; mở file rồi bấm **In / Lưu PDF** nếu cần PDF.
-- **Khôi phục góc nhìn:** Nhấp vào bất kỳ thẻ góc nhìn nào để camera mượt mà bay về vị trí đã lưu và phục hồi đầy đủ trạng thái mô hình.
+- **Ghi chú & báo cáo:** Ô ghi chú, ảnh và thông tin của góc nhìn đang chọn nằm ở cuối bảng. Nút **Xuất báo cáo HTML** tạo một file gồm ảnh, mặt cắt, trạng thái ẩn / hiện và ghi chú của mọi góc nhìn; mở file rồi bấm **In / Lưu PDF** nếu cần PDF.
+- **Khôi phục góc nhìn:** Nhấp vào một góc nhìn trong cây để camera mượt mà bay về vị trí đã lưu và phục hồi đầy đủ trạng thái mô hình.
 - **Quản lý dữ liệu:**
   - Tự động lưu trữ cục bộ theo từng mô hình (hoặc từng bộ mô hình ghép) vào `localStorage` (tối đa 50 góc nhìn/mô hình).
   - Hỗ trợ đổi tên, xóa góc nhìn.
-  - **Xuất / Nhập JSON:** Dễ dàng xuất toàn bộ danh sách góc nhìn ra file `.json` để gửi và chia sẻ đồng bộ với đồng nghiệp.
+  - **Xuất / Nhập JSON:** Dễ dàng xuất toàn bộ danh sách góc nhìn ra file `.json` để gửi cho đồng nghiệp, kèm thư mục của từng góc nhìn. File này chưa có mặt cắt.
 
 ### 10.2. Chế độ Toàn màn hình (Fullscreen)
 - Nhấn nút **Toàn màn hình** (góc trên bên phải TopBar) hoặc phím tắt **`F11`** / **`Shift + F`** để mở rộng không gian quan sát mô hình ra toàn bộ màn hình trình duyệt.

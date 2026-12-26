@@ -30,6 +30,7 @@ import {
   withStoreyHeights,
   type SpatialNode,
 } from '../ifc/mapToJnn';
+import { SectionCuts, type CutHit } from './sectionCut';
 import { dropRedundantOpenings } from '../ifc/referenceView';
 import { readProjectRotation } from '../ifc/projectRotation';
 import { extractElementGeometry } from '../clash/geometry';
@@ -85,7 +86,7 @@ import { createGroundGrid, groundGridSpec } from './groundGrid';
 import { SectionGizmo, type HandleId } from './sectionGizmo';
 import { axisDragParam, clampBox, snapValue } from './sectionMath';
 import { convertMeasureValue, quantityPrecision } from '../lib/measure';
-import { clipEdge, cutPolygon } from './snap';
+import { clipEdge, cutPolygon, findSnap } from './snap';
 
 // Global patch for WebIFC 0.0.78 StreamMeshes signature mismatch
 let webIfcPatched = false;
@@ -113,6 +114,11 @@ interface SnapItem {
   faces: { n: Vec3; d: number }[];
 }
 
+/** Height of the bars that lie over the view at the top and the bottom, pixels: a drawing goes between them. */
+const BARS = 70;
+
+/** Pixels around the cursor where the outline of a cut is looked for. */
+const SNAP_REACH = 14;
 /** Pixels around the cursor where elements are looked for: a little less than the reach of a snap. */
 const SNAP_LOOKS = [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]] as const;
 
@@ -289,6 +295,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private lastWheelAt = 0;
   private planMode = false;
   private planRotation = 0;
+  /** A section drawn on a plan is being looked at. */
+  private flatSection = false;
   /** Orthographic only because the camera looks straight at a side; turning away gives perspective back. */
   private faceView = false;
   private projectionSwitch: { target: string; done: Promise<void> } | null = null;
@@ -347,9 +355,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     side: 'min' | 'max';
     startSpec: SectionSpec;
   } | null = null;
-  private clipStyler: OBCF.ClipStyler | null = null;
-  private sectionCaps: OBCF.ClipEdges[] = [];
-  private sectionCapsTimer: ReturnType<typeof setTimeout> | null = null;
+  private cuts: SectionCuts | null = null;
   private lastCachePromise: Promise<void> | null = null;
 
   async waitForCache(): Promise<void> {
@@ -558,11 +564,11 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     const c = this.world.camera.controls;
     const base = baseMapping(this.nav.preset, this.currentProjection === 'orthographic');
     const m = orbiting ? orbitMapping(base) : base;
-    c.mouseButtons.left = this.planMode ? CameraControls.ACTION.TRUCK : m.left;
+    c.mouseButtons.left = this.flatOnly ? CameraControls.ACTION.TRUCK : m.left;
     c.mouseButtons.middle = m.middle;
     c.mouseButtons.right = m.right;
     c.mouseButtons.wheel = m.wheel;
-    if (c.touches) c.touches.one = this.planMode ? CameraControls.ACTION.TOUCH_TRUCK : CameraControls.ACTION.TOUCH_ROTATE;
+    if (c.touches) c.touches.one = this.flatOnly ? CameraControls.ACTION.TOUCH_TRUCK : CameraControls.ACTION.TOUCH_ROTATE;
   }
 
   private configureControls() {
@@ -589,7 +595,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   private onNavPointerDown = (ev: PointerEvent) => {
     if (ev.pointerType === 'touch') {
-      if (!this.planMode) this.anchorPivotAt(ev.clientX, ev.clientY);
+      if (!this.flatOnly) this.anchorPivotAt(ev.clientX, ev.clientY);
       return;
     }
 
@@ -709,7 +715,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       return;
     }
 
-    const intent = this.planMode
+    const intent = this.flatOnly
       ? ev.button === 0 && (ev.ctrlKey || ev.metaKey)
         ? 'none'
         : 'pan'
@@ -726,7 +732,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       pointerId: ev.pointerId,
     };
     this.applyMouseMapping(false);
-    if ((this.planMode ? intent === 'none' : this.nav.preset === 'standard' && ev.button === 0 && intent !== 'orbit') && this.world) {
+    if ((this.flatOnly ? intent === 'none' : this.nav.preset === 'standard' && ev.button === 0 && intent !== 'orbit') && this.world) {
       // Ctrl + kéo trái = kéo khung chọn: camera không được xoay theo.
       this.world.camera.controls.mouseButtons.left = CameraControls.ACTION.NONE;
     }
@@ -954,7 +960,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
     if (ev.key !== 'Shift') return;
     if (!usesPivotAnchoring(this.nav.preset)) return;
-    if (this.planMode || !shouldReanchorOnShift(ev.repeat, this.gesture)) return;
+    if (this.flatOnly || !shouldReanchorOnShift(ev.repeat, this.gesture)) return;
     const g = this.gesture!;
     g.intent = 'orbit';
     this.applyMouseMapping(true);
@@ -965,7 +971,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   private onWindowKeyUp = (ev: KeyboardEvent) => {
     if (ev.key !== 'Shift') return;
-    if (this.planMode || !usesPivotAnchoring(this.nav.preset)) return;
+    if (this.flatOnly || !usesPivotAnchoring(this.nav.preset)) return;
     const g = this.gesture;
     if (!g || (g.button !== 0 && g.button !== 1)) return;
     if (this.nav.preset === 'revit') {
@@ -1063,7 +1069,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       hasModel: this.modelsMap.size > 0,
       orthoPlanView:
         // A flat view of a side would be lost by turning.
-        this.faceView || (this.currentProjection === 'orthographic' && !!controls && isPlanPolar(controls.polarAngle)),
+        this.flatOnly || this.faceView || (this.currentProjection === 'orthographic' && !!controls && isPlanPolar(controls.polarAngle)),
     });
   }
 
@@ -1270,6 +1276,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
     world.scene = new OBC.SimpleScene(components);
     world.renderer = new OBC.SimpleRenderer(components, container);
+    world.renderer.showLogo = false;
     world.camera = new OBC.OrthoPerspectiveCamera(components);
 
     components.init();
@@ -1295,6 +1302,29 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.pivotMesh = pivotMesh;
     world.scene.three.add(pivotMesh);
 
+    // Fill and outline of what the section cuts
+    this.cuts = new SectionCuts(
+      () =>
+        [...this.modelsMap.values()].flatMap(({ model, jnnModel: { modelId: id } }) =>
+          model.object.visible
+            ? [
+                {
+                  id,
+                  model,
+                  shown: (localId: number) => isVisible(`${id}:${localId}`, this.visibility),
+                  selected: (localId: number) => this.selection.has(`${id}:${localId}`),
+                },
+              ]
+            : [],
+        ),
+      {
+        line: new LineMaterial({ color: 0x11161d, linewidth: 2 }),
+        fill: new THREE.MeshBasicMaterial({ color: 0x4a5568, side: THREE.DoubleSide }),
+        lit: new THREE.MeshBasicMaterial({ color: 0xf08c2e, side: THREE.DoubleSide }),
+      },
+    );
+    world.scene.three.add(this.cuts.object);
+
     // Section 3D gizmo
     const sectionGizmo = new SectionGizmo();
     this.sectionGizmo = sectionGizmo;
@@ -1303,7 +1333,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     // Single consolidated per-frame controls listener: pivot, section gizmo, throttled cameraChange
     world.camera.controls.addEventListener('update', () => {
       if (this.disposed) return;
-      if (this.faceView && !this.planMode && !this.looksAtFace()) this.leaveFaceView();
+      if (this.faceView && !this.flatOnly && !this.looksAtFace()) this.leaveFaceView();
       if (this.pivotMesh?.visible) {
         this.updatePivotScale();
       }
@@ -1421,6 +1451,15 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       void fragments.core.update(true);
     });
 
+    // The tools for angles and areas ask the engine what is under the cursor. It does not know the cuts.
+    const caster = this.components.get(OBC.Raycasters).get(this.world);
+    const castRay = caster.castRay.bind(caster);
+    caster.castRay = async (data) => {
+      const hit = await castRay(data);
+      const cut = data?.snappingClasses && this.snapOnCut(data.position ?? caster.mouse.position, data.snappingClasses, hit?.point);
+      return (cut as typeof hit) || hit;
+    };
+
     fragments.list.onItemSet.add(({ value: model }) => {
       if (this.world) {
         model.useCamera(this.world.camera.three);
@@ -1465,22 +1504,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       opacity: 0.8,
       transparent: true,
     });
-
-    // ClipStyler setup for section edges and filled caps
-    try {
-      const clipStyler = this.components.get(OBCF.ClipStyler);
-      this.clipStyler = clipStyler;
-      clipStyler.world = this.world;
-      clipStyler.styles.set('default', {
-        linesMaterial: new LineMaterial({ color: 0x11161d, linewidth: 2 }),
-        fillsMaterial: new THREE.MeshBasicMaterial({
-          color: 0x4a5568,
-          side: THREE.DoubleSide,
-        }),
-      });
-    } catch (err) {
-      console.warn('ClipStyler setup skipped or failed:', err);
-    }
 
     if (this.selection.size > 0) {
       const modelIdMap = this.toModelIdMap([...this.selection]);
@@ -1597,7 +1620,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       });
       this.sectionHelper = null;
     }
-    this.clearSectionCaps();
+    this.cuts?.dispose();
+    this.cuts = null;
     this.clipPlanes = [];
     if (this.boundCanvas) {
       this.boundCanvas.removeEventListener('pointerdown', this.onPointerDown);
@@ -1903,6 +1927,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       model.dispose();
     }
     this.modelsMap.clear();
+    this.cuts?.modelsChanged();
     this.snapItems = new Map();
     this.propertiesCache.clear();
     if (!this.fragments) return;
@@ -1926,6 +1951,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (this.visibility.hidden.size > 0 || this.visibility.isolated.size > 0) this.applyVisibility();
     if (this.xray) this.applyXray();
     if (this.elementColors.size > 0) void this.repaint(true);
+    this.cuts?.modelsChanged();
+    // They may reach further than the ones before: other sides of the section cut now.
+    if (this.currentSection) this.showCuts(this.currentSection);
   }
 
   copyModelsFrom(source: ViewerAdapter): Promise<AdapterResult> {
@@ -1993,6 +2021,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
     entry.model.dispose();
     this.modelsMap.delete(modelId);
+    this.cuts?.modelsChanged();
     this.snapItems = new Map();
     if (this.fragments) {
       this.fragments.core.update(true);
@@ -2022,6 +2051,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       return fail('not-found', `Model with ID "${modelId}" not found.`);
     }
     entry.model.object.visible = visible;
+    this.cuts?.modelsChanged();
     if (this.fragments) {
       this.fragments.core.update(true);
     }
@@ -2081,7 +2111,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         }
       }
       // Keeps a flat view flat.
-      if (hasItems && (this.planMode || this.faceView)) {
+      if (hasItems && (this.flatOnly || this.faceView)) {
         void this.mergedBoxOf(ids).then((box) => box && this.frameThreeBox(box));
         return okVoid;
       }
@@ -2108,7 +2138,14 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   lookFrom(direction: Vec3, options?: { stayFlat?: boolean }): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
-    this.viewFlat(toThree(direction), !options?.stayFlat);
+    const dir = toThree(direction);
+    this.viewFlat(dir, !options?.stayFlat, () => {
+      const section = this.currentSection;
+      if (section?.kind !== 'box') return this.frameOrDefault(dir);
+      // All of the section, with the frame around it that crops it.
+      const box = new THREE.Box3().setFromPoints([toThree(section.min), toThree(section.max)]);
+      this.frameThreeBox(box, dir, true, section.rotation, BARS);
+    });
     return okVoid;
   }
 
@@ -2117,9 +2154,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   /** Orthographic view from `dir`. `temporary`: perspective comes back when the camera turns away. */
-  private viewFlat(dir: THREE.Vector3, temporary = this.currentProjection !== 'orthographic'): void {
+  private viewFlat(dir: THREE.Vector3, temporary = this.currentProjection !== 'orthographic', frame = () => this.frameOrDefault(dir)): void {
     const place = () => {
-      this.frameOrDefault(dir);
+      frame();
       // Only now: until the camera is on its way it still looks the old way.
       if (temporary) this.faceView = true;
     };
@@ -2193,13 +2230,16 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   /**
    * Moves the camera so the box fills the view, seen from `dir` (default: keep the current direction).
    * `rotation`: the box lies along axes turned by this many degrees.
+   * `clear`: pixels kept free above and below in a flat view.
    */
-  private frameThreeBox(box: THREE.Box3, dir?: THREE.Vector3, animate = true, rotation = 0) {
+  private frameThreeBox(box: THREE.Box3, dir?: THREE.Vector3, animate = true, rotation = 0, clear = 0) {
     if (!this.world) return;
     const { controls, three: cam } = this.world.camera;
     const from = dir ?? cam.getWorldDirection(new THREE.Vector3()).negate();
     const dom = this.world.renderer?.three?.domElement;
-    const aspect = dom?.clientWidth && dom.clientHeight ? dom.clientWidth / dom.clientHeight : 1;
+    /** Share of the height there is to fill. */
+    const free = dom?.clientHeight ? Math.max(0.5, 1 - (2 * clear) / dom.clientHeight) : 1;
+    const aspect = dom?.clientWidth && dom.clientHeight ? dom.clientWidth / dom.clientHeight / free : 1;
     const turn = THREE.MathUtils.degToRad(rotation);
     const { center, distance, viewHeight } = frameBox(
       box,
@@ -2211,7 +2251,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.resetPivotOffset();
     const pos = center.clone().addScaledVector(from.normalize(), distance);
     void controls.setLookAt(pos.x, pos.y, pos.z, center.x, center.y, center.z, animate);
-    if (cam instanceof THREE.OrthographicCamera) void controls.zoomTo((cam.top - cam.bottom) / viewHeight, animate);
+    if (cam instanceof THREE.OrthographicCamera) void controls.zoomTo(((cam.top - cam.bottom) / viewHeight) * free, animate);
   }
 
   setCamera(state: CameraState, animate = false): AdapterResult {
@@ -2262,6 +2302,19 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     });
   }
 
+  setFlatSection(on: boolean): AdapterResult {
+    if (this.flatSection === on) return okVoid;
+    this.flatSection = on;
+    this.hidePivot();
+    this.applyMouseMapping(false);
+    return okVoid;
+  }
+
+  /** On a drawing dragging moves the sheet; nothing turns it. */
+  private get flatOnly(): boolean {
+    return this.planMode || this.flatSection;
+  }
+
   setNavigationSettings(s: NavigationSettings): AdapterResult {
     const prev = this.nav.preset;
     this.nav = { ...s };
@@ -2293,7 +2346,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   orbitBy(deltaAzimuth: number, deltaPolar: number, animate = false): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
-    if (this.planMode) return okVoid;
+    if (this.flatOnly) return okVoid;
     // ViewCube drag: tạm dừng tự xoay trong lúc kéo.
     this.markCameraAnimating(400);
     this.world.camera.controls.rotate(deltaAzimuth, deltaPolar, animate);
@@ -2361,11 +2414,24 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return this.screenToPlane(clientX, clientY, [0, 0, z], [0, 0, 1]);
   }
 
+  /** Line of sight through a place on the screen. */
+  private sightAt(clientX: number, clientY: number): THREE.Ray {
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(this.toNdc(clientX, clientY), this.world!.camera.three);
+    return raycaster.ray;
+  }
+
+  /** Where the section cuts through something that is seen there. The engine only knows the surfaces behind. */
+  private cutAt(clientX: number, clientY: number, behind?: THREE.Vector3 | null): CutHit | null {
+    if (!this.world || !this.cuts || this.clipPlanes.length === 0) return null;
+    const ray = this.sightAt(clientX, clientY);
+    const cut = this.cuts.hit(ray, this.clipPlanes, this.currentProjection === 'orthographic');
+    return cut && behind && behind.clone().sub(ray.origin).dot(ray.direction) < cut.distance - 0.005 ? null : cut;
+  }
+
   screenToPlane(clientX: number, clientY: number, origin: Vec3, normal: Vec3): Vec3 | null {
     if (!this.world) return null;
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(this.toNdc(clientX, clientY), this.world.camera.three);
-    const { ray } = raycaster;
+    const ray = this.sightAt(clientX, clientY);
     const n = toThree(normal);
     const facing = ray.direction.dot(n);
     if (Math.abs(facing) < 1e-6) return null;
@@ -2418,11 +2484,53 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         }
       }
       if (around) this.snapNear = [...near.keys()];
-      return { hit, edges: [...near.values()].flatMap((i) => i.edges) };
+      const cut = this.cutAt(clientX, clientY, hit && toThree(hit.point));
+      if (cut) hit = { point: toModel(cut.point), normal: toModel(cut.plane.normal.clone().negate()) };
+      return { hit, edges: [...[...near.values()].flatMap((i) => i.edges), ...this.cutLinesNear(clientX, clientY)] };
     } catch (err) {
       console.warn('snapSceneAt failed:', err);
       return none;
     }
+  }
+
+  /** Point on the cut under a place on the screen, the way the engine gives one of a surface. */
+  private snapOnCut(ndc: THREE.Vector2, classes: readonly FRAGS.SnappingClass[], behind?: THREE.Vector3) {
+    const dom = this.world?.renderer?.three.domElement;
+    if (!dom || !this.cuts || this.clipPlanes.length === 0) return null;
+    const rect = dom.getBoundingClientRect();
+    const [x, y] = [((ndc.x + 1) / 2) * rect.width, ((1 - ndc.y) / 2) * rect.height];
+    const [clientX, clientY] = [rect.left + x, rect.top + y];
+    const cut = this.cutAt(clientX, clientY, behind);
+    if (!cut && behind) return null;
+    const { POINT, LINE, FACE } = FRAGS.SnappingClass;
+    const snap = findSnap(
+      {
+        hit: cut && { point: toModel(cut.point), normal: toModel(cut.plane.normal.clone().negate()) },
+        edges: this.cutLinesNear(clientX, clientY),
+      },
+      { x, y },
+      (p) => this.modelToScreen(p),
+      { vertex: classes.includes(POINT), edge: classes.includes(LINE), face: classes.includes(FACE), middle: false, perpendicular: false },
+      null,
+      null,
+    );
+    if (!snap) return null;
+    const point = toThree(snap.point);
+    // What the engine draws there has to be on the side the section keeps.
+    for (const p of this.clipPlanes) point.addScaledVector(p.normal, Math.max(0, 0.002 - p.distanceToPoint(point)));
+    return {
+      point,
+      normal: cut?.plane.normal.clone().negate(),
+      distance: point.distanceTo(this.world!.camera.three.position),
+      snappingClass: snap.kind === 'endpoint' ? POINT : snap.kind === 'face' ? FACE : LINE,
+      ...(snap.edge && { snappedEdgeP1: toThree(snap.edge[0]), snappedEdgeP2: toThree(snap.edge[1]) }),
+    };
+  }
+
+  private cutLinesNear(clientX: number, clientY: number): [Vec3, Vec3][] {
+    if (!this.world || !this.cuts || this.clipPlanes.length === 0) return [];
+    const [ray, beside] = [this.sightAt(clientX, clientY), this.sightAt(clientX + SNAP_REACH, clientY)];
+    return this.cuts.linesNear(ray, beside, this.clipPlanes, this.currentProjection === 'orthographic');
   }
 
   private snapItem(key: string, modelId: string, itemId: number): Promise<SnapItem> {
@@ -2502,6 +2610,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
 
     this.selection = new Set(ids);
+    this.cuts?.selectionChanged();
     if (this.highlighter) {
       if (ids.length === 0) {
         this.highlighter.clear('select').catch((err) => console.warn('highlighter.clear failed:', err));
@@ -2665,6 +2774,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   setHidden(ids: readonly string[]): AdapterResult {
     this.visibility = { hidden: new Set(ids), isolated: this.visibility.isolated };
     this.applyVisibility();
+    this.cuts?.modelsChanged();
     this.refreshSelectionCenter();
     return okVoid;
   }
@@ -2673,6 +2783,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.visibility = { hidden: this.visibility.hidden, isolated: new Set(ids) };
     void this.refreshIsolatedBounds();
     this.applyVisibility();
+    this.cuts?.modelsChanged();
     this.refreshSelectionCenter();
     return okVoid;
   }
@@ -2684,7 +2795,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   setSection(spec: SectionSpec | null, force = false): AdapterResult {
-    // The fill of the cut was left out while the section was dragged, even if it ends where it was.
+    // While it was dragged only the planes moved, even if it ends where it was.
     if (this.sectionPreviewed) {
       force = true;
       this.sectionPreviewed = false;
@@ -2731,11 +2842,11 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       this.sectionHelper = null;
     }
 
-    this.clearSectionCaps();
     this.snapItems = new Map();
 
     if (!spec) {
       this.clipPlanes = [];
+      this.cuts?.show([]);
       this.angleMeasurer?.applyPlanesVisibility([]);
       this.areaMeasurer?.applyPlanesVisibility([]);
       if (this.world?.renderer?.three) {
@@ -2825,46 +2936,26 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       }
     }
 
-    if (spec.kind === 'plane') {
-      this.createSectionCaps(threePlanes);
-    } else {
-      // Only the faces that pass through the model; the outer ones have nothing to fill.
-      const { min, max } = bounds;
-      const inside = (v: number, axis: number) => v > min[axis]! && v < max[axis]!;
-      const cutting = threePlanes.filter((_, k) => inside(k % 2 === 0 ? spec.min[k >> 1]! : spec.max[k >> 1]!, k >> 1));
-      // Wait for the sliders to stop: every face is a cut through the whole model.
-      this.sectionCapsTimer = setTimeout(() => this.createSectionCaps(cutting), 80);
-    }
-
+    this.showCuts(spec);
     return okVoid;
   }
 
-  /** Dark fill and outline where the section cuts through elements. */
-  private createSectionCaps(planes: THREE.Plane[]) {
-    if (!this.clipStyler || !this.world || this.disposed) return;
-    for (const plane of planes) {
-      try {
-        const clipEdges = this.clipStyler.create(plane, { world: this.world, link: false });
-        clipEdges.items.set('default', { style: 'default' });
-        clipEdges.visible = true;
-        clipEdges.update().catch((err) => console.warn('ClipEdges update failed:', err));
-        this.sectionCaps.push(clipEdges);
-      } catch (err) {
-        console.warn('ClipStyler create failed:', err);
-      }
+  /** Fills what the section cuts through. While it is `dragged`, only on the sides that are seen. */
+  private showCuts(spec: SectionSpec, dragged = false): void {
+    const bounds = this.boundsIn(spec.rotation ?? 0);
+    if (!this.cuts || !this.world || !bounds) return;
+    let planes = this.clipPlanes;
+    if (spec.kind === 'box') {
+      // Only the sides that pass through the model; the outer ones have nothing to fill.
+      planes = planes.filter((_, k) => {
+        const [axis, at] = [k >> 1, (k % 2 === 0 ? spec.min : spec.max)[k >> 1]!];
+        return at > bounds.min[axis]! && at < bounds.max[axis]!;
+      });
     }
-  }
-
-  private clearSectionCaps() {
-    if (this.sectionCapsTimer) clearTimeout(this.sectionCapsTimer);
-    this.sectionCapsTimer = null;
-    for (const caps of this.sectionCaps.splice(0)) {
-      try {
-        caps.dispose();
-      } catch (err) {
-        console.warn('ClipEdges dispose failed:', err);
-      }
-    }
+    const view = this.world.camera.three.getWorldDirection(new THREE.Vector3());
+    const facing = (p: THREE.Plane) => p.normal.dot(view);
+    const seen = (p: THREE.Plane) => this.currentProjection === 'perspective' || facing(p) > 0.02;
+    this.cuts.show([...planes].sort((p, q) => facing(q) - facing(p)), dragged ? (p) => !seen(p) : undefined);
   }
 
   setSectionFrameVisible(visible: boolean): AdapterResult {
@@ -2955,8 +3046,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private applySectionPlanesFast(spec: SectionSpec): void {
     this.pendingFastSpec = spec;
     this.currentSection = spec;
-    // The fill would stay behind at the old position; it is redrawn when the drag ends.
-    this.clearSectionCaps();
     if (this.sectionFastRafId !== null) return;
 
     this.sectionFastRafId = requestAnimationFrame(() => {
@@ -3017,6 +3106,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         }
       }
 
+      this.showCuts(targetSpec, true);
       if (this.fragments) {
         this.fragments.core.update();
       }
@@ -3517,6 +3607,15 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       if (!raycaster) return null;
 
       const hit = (await raycaster.castRay({ position })) as any;
+      const cut = this.cutAt(clientX, clientY, hit?.point);
+      const element = cut && (await this.cuts?.elementAt(cut));
+      if (cut && element) {
+        return {
+          elementId: `${element.modelId}:${element.localId}`,
+          point: toModel(cut.point),
+          normal: toModel(cut.plane.normal.clone().negate()),
+        };
+      }
       if (!hit || hit.localId === undefined || hit.localId === null) return null;
 
       // Ignore points clipped by active section planes

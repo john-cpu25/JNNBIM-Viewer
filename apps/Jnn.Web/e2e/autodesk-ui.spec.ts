@@ -209,7 +209,7 @@ test('a perspective view saved earlier comes back exactly from the plan', async 
   await expect(page.getByTestId('plan-bar')).toBeVisible();
   await page.waitForTimeout(800);
   await page.getByTestId('tab-views-btn').click();
-  await page.getByTestId('saved-view-card').click({ position: { x: 60, y: 40 } });
+  await page.getByTestId('saved-view-card').click({ position: { x: 80, y: 12 } });
   // Poll: the camera flies back, slowly on a software renderer.
   await expect
     .poll(

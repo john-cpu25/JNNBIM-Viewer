@@ -1,19 +1,5 @@
 import { useRef, useState } from 'react';
-import {
-  Bookmark,
-  BookmarkPlus,
-  Camera,
-  Check,
-  Download,
-  Eye,
-  FileText,
-  Layers,
-  Pencil,
-  Scissors,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
+import { BookmarkPlus, Camera, Download, Eye, FileText, FolderPlus, Layers, Scissors, Upload, type LucideIcon } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { useTranslation } from '../i18n';
 import {
@@ -22,30 +8,36 @@ import {
   MAX_SAVED_VIEWS,
   type SavedView,
 } from '../lib/savedViews';
+import { allFolders, freeFolder } from '../lib/viewFolders';
 import { captureSavedView } from '../lib/captureSavedView';
 import { exportSavedViewsReport } from '../lib/savedViewsReport';
 import { downloadFile } from '../clash/clashExport';
-import { SectionsList } from './SectionsList';
+import { ViewTree } from './ViewTree';
 import { IconButton } from './ui';
 
 export function SavedViewsPanel() {
   const { state, dispatch, viewer } = useApp();
   const { t, locale } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const handleSaveCurrent = async () => {
+  const saveCurrent = async (folder?: string) => {
     if (saving) return;
     setSaving(true);
     try {
-      const newView = await captureSavedView(state, viewer);
+      const newView = { ...(await captureSavedView(state, viewer)), ...(folder && { folder }) };
       dispatch({ type: 'addSavedView', view: newView });
       dispatch({ type: 'notify', tone: 'info', text: t('savedViews.saved', { name: newView.name }) });
     } finally {
       setSaving(false);
     }
+  };
+
+  const addFolder = () => {
+    const path = freeFolder('', t('viewTree.folder'), allFolders(state.viewFolders, [...state.savedViews, ...state.sections]));
+    dispatch({ type: 'addViewFolder', path });
+    setEditing(path);
   };
 
   const handleApply = (v: SavedView) => {
@@ -64,26 +56,6 @@ export function SavedViewsPanel() {
     }
     dispatch({ type: 'applySavedView', view: v });
     dispatch({ type: 'notify', tone: 'info', text: t('savedViews.restored', { name: v.name }) });
-  };
-
-  const handleDelete = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    dispatch({ type: 'deleteSavedView', id });
-    dispatch({ type: 'notify', tone: 'info', text: t('savedViews.deleted') });
-  };
-
-  const startRename = (v: SavedView, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setEditingId(v.id);
-    setEditingName(v.name);
-  };
-
-  const submitRename = (id: string) => {
-    const trimmed = editingName.trim();
-    if (trimmed) {
-      dispatch({ type: 'renameSavedView', id, name: trimmed });
-    }
-    setEditingId(null);
   };
 
   const handleExport = () => {
@@ -118,7 +90,7 @@ export function SavedViewsPanel() {
           dispatch({
             type: 'notify',
             tone: 'info',
-            text: `Đã nhập ${imported.length} góc nhìn.`,
+            text: t('savedViews.imported', { count: imported.length }),
           });
         }
       }
@@ -135,7 +107,7 @@ export function SavedViewsPanel() {
           type="button"
           data-testid="save-view-btn"
           disabled={saving}
-          onClick={handleSaveCurrent}
+          onClick={() => void saveCurrent()}
           className="flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           <BookmarkPlus size={13} />
@@ -143,6 +115,7 @@ export function SavedViewsPanel() {
         </button>
 
         <div className="flex items-center gap-1">
+          <IconButton icon={FolderPlus} label={t('viewTree.newFolder')} size="sm" onClick={addFolder} data-testid="new-folder-btn" />
           <IconButton
             icon={FileText}
             label={t('savedViews.report')}
@@ -177,145 +150,84 @@ export function SavedViewsPanel() {
         </div>
       </div>
 
-      <SectionsList />
-
-      {/* Views List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2.5 scroll-thin" data-testid="saved-views-list">
-        {state.savedViews.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 text-center text-muted">
-            <Bookmark size={32} className="mb-2 stroke-1 text-faint" />
-            <p className="text-xs font-medium text-ink">{t('savedViews.empty')}</p>
-            <p className="mt-1 max-w-[220px] text-[11px] text-faint">{t('savedViews.emptyHint')}</p>
-          </div>
-        ) : (
-          state.savedViews.map((v) => {
-            const isEditing = editingId === v.id;
-            return (
-              <div
-                key={v.id}
-                data-testid="saved-view-card"
-                onClick={() => handleApply(v)}
-                className="group relative flex cursor-pointer flex-col overflow-hidden rounded-lg border border-line bg-surface-2 transition-all hover:border-accent hover:shadow-sm"
-              >
-                {/* Thumbnail Header */}
-                <div className="relative h-28 w-full bg-surface-3">
-                  {v.thumbnail ? (
-                    <img
-                      src={v.thumbnail}
-                      alt={v.name}
-                      className="h-full w-full object-cover"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-faint">
-                      <Camera size={24} />
-                    </div>
-                  )}
-
-                  {/* Badges Overlay */}
-                  <div className="absolute bottom-1.5 left-1.5 flex flex-wrap gap-1">
-                    {v.section && (
-                      <span className="flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[9.5px] font-medium text-white backdrop-blur">
-                        <Scissors size={10} />
-                        {t('savedViews.hasSection')}
-                      </span>
-                    )}
-                    {(v.visibility.hidden.length > 0 || v.visibility.isolated.length > 0) && (
-                      <span className="flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[9.5px] font-medium text-white backdrop-blur">
-                        <Eye size={10} />
-                        {t('savedViews.hasVisibility')}
-                      </span>
-                    )}
-                    {v.xray && (
-                      <span className="flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[9.5px] font-medium text-white backdrop-blur">
-                        <Layers size={10} />
-                        {t('savedViews.hasXray')}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Card Body */}
-                <div className="flex items-center justify-between p-2">
-                  <div className="min-w-0 flex-1 pr-2">
-                    {isEditing ? (
-                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="text"
-                          data-testid="view-name-input"
-                          value={editingName}
-                          autoFocus
-                          onChange={(e) => setEditingName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') submitRename(v.id);
-                            if (e.key === 'Escape') setEditingId(null);
-                          }}
-                          className="w-full rounded border border-accent bg-surface px-1.5 py-0.5 text-xs text-ink focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => submitRename(v.id)}
-                          className="rounded p-1 text-accent hover:bg-surface-3"
-                        >
-                          <Check size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="rounded p-1 text-muted hover:bg-surface-3"
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col">
-                        <span className="truncate text-xs font-semibold text-ink group-hover:text-accent">
-                          {v.name}
-                        </span>
-                        <span className="text-[10px] text-muted">
-                          {new Date(v.createdAt).toLocaleDateString()} {new Date(v.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {!isEditing && (
-                    <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100">
-                      <IconButton
-                        icon={Pencil}
-                        label={t('savedViews.rename')}
-                        size="sm"
-                        onClick={(e) => startRename(v, e)}
-                        data-testid="rename-view-btn"
-                      />
-                      <IconButton
-                        icon={Trash2}
-                        label={t('savedViews.delete')}
-                        size="sm"
-                        onClick={(e) => handleDelete(v.id, e)}
-                        data-testid="delete-view-btn"
-                      />
-                    </div>
-                  )}
-                </div>
-                <textarea
-                  key={v.note ?? ''}
-                  data-testid="view-note-input"
-                  defaultValue={v.note ?? ''}
-                  placeholder={t('savedViews.note')}
-                  rows={v.note ? 2 : 1}
-                  onClick={(e) => e.stopPropagation()}
-                  onBlur={(e) => {
-                    const note = e.target.value.trim();
-                    if (note !== (v.note ?? '')) dispatch({ type: 'noteSavedView', id: v.id, note });
-                  }}
-                  className="mx-2 mb-2 resize-y rounded border border-line bg-surface px-1.5 py-1 text-[11px] text-ink placeholder:text-faint focus:border-accent focus:outline-none"
-                />
-              </div>
-            );
-          })
-        )}
-      </div>
+      <ViewTree onOpen={handleApply} onSaveHere={(folder) => void saveCurrent(folder)} editing={editing} onEdit={setEditing} />
+      <Details />
     </div>
   );
 }
+
+/** The view or section last saved or opened: its picture, what it keeps, its folder and note. */
+function Details() {
+  const { state, dispatch } = useApp();
+  const { t } = useTranslation();
+  const { currentView: item, savedViews, sections } = state;
+  const view = item?.kind === 'view' ? savedViews.find((v) => v.id === item.id) : undefined;
+  const section = item?.kind === 'section' ? sections.find((s) => s.id === item.id) : undefined;
+  const shown = view ?? section;
+  if (!item || !shown) return null;
+  const length = section && Math.hypot(section.to[0] - section.from[0], section.to[1] - section.from[1]);
+  const facts = section
+    ? [state.model.storeys.find((s) => s.id === section.storeyId)?.name, `${length!.toFixed(1)} m`]
+    : [new Date(view!.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })];
+  return (
+    <section data-testid="view-details" className="shrink-0 space-y-2 border-t border-line bg-surface p-3 text-xs">
+      <div className="flex gap-2.5">
+        {view && (
+          <div className="grid h-20 w-32 shrink-0 place-items-center overflow-hidden rounded-md border border-line bg-surface-3 text-faint">
+            {view.thumbnail ? <img src={view.thumbnail} alt={view.name} className="h-full w-full object-cover" /> : <Camera size={20} />}
+          </div>
+        )}
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 className="truncate font-semibold text-ink" title={shown.name}>
+            {shown.name}
+          </h3>
+          <p className="truncate text-[11px] text-muted">{facts.filter(Boolean).join(' · ')}</p>
+          {view && (
+            <div className="flex flex-wrap gap-1">
+              {view.section && <Badge icon={Scissors} text={t('savedViews.hasSection')} />}
+              {(view.visibility.hidden.length > 0 || view.visibility.isolated.length > 0) && <Badge icon={Eye} text={t('savedViews.hasVisibility')} />}
+              {view.xray && <Badge icon={Layers} text={t('savedViews.hasXray')} />}
+            </div>
+          )}
+        </div>
+      </div>
+      <label className="flex items-center gap-2 text-[11px] text-muted">
+        <span className="shrink-0">{t('viewTree.folder')}</span>
+        <select
+          data-testid="view-folder-select"
+          value={shown.folder ?? ''}
+          onChange={(e) => dispatch({ type: 'fileSavedView', item, folder: e.target.value })}
+          className="h-7 min-w-0 flex-1 rounded border border-line bg-surface px-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+        >
+          <option value="">{t('viewTree.noFolder')}</option>
+          {allFolders(state.viewFolders, [...savedViews, ...sections]).map((path) => (
+            <option key={path} value={path}>
+              {path.replaceAll('/', ' › ')}
+            </option>
+          ))}
+        </select>
+      </label>
+      {view && (
+        <textarea
+          key={`${view.id}:${view.note ?? ''}`}
+          data-testid="view-note-input"
+          defaultValue={view.note ?? ''}
+          placeholder={t('savedViews.note')}
+          rows={2}
+          onBlur={(e) => {
+            const note = e.target.value.trim();
+            if (note !== (view.note ?? '')) dispatch({ type: 'noteSavedView', id: view.id, note });
+          }}
+          className="block w-full resize-y rounded border border-line bg-surface px-1.5 py-1 text-[11px] text-ink placeholder:text-faint focus:border-accent focus:outline-none"
+        />
+      )}
+    </section>
+  );
+}
+
+const Badge = ({ icon: Icon, text }: { icon: LucideIcon; text: string }) => (
+  <span className="flex items-center gap-1 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] font-medium text-muted">
+    <Icon size={10} aria-hidden />
+    {text}
+  </span>
+);

@@ -117,6 +117,8 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
     return;
   }
   if (s.plan && NOT_IN_PLAN.has(id)) return;
+  // A drawn section stays flat as well.
+  if (s.sectionView && (id === 'projection' || (id === 'toggleWalk' && !s.walkMode))) return;
   const sel = s.selection;
   // Sections run along the building, not along the axes of its file.
   const turned = turnedBy(s.model.projectRotation);

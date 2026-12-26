@@ -14,6 +14,8 @@ export interface SavedView {
   createdAt: number;
   /** Remark printed in the report. */
   note?: string;
+  /** Folder in the list, as a path. */
+  folder?: string;
 }
 
 export const MAX_SAVED_VIEWS = 50;
@@ -33,7 +35,7 @@ export function isValidSavedView(item: unknown): item is SavedView {
   if (v.camera.projection !== 'perspective' && v.camera.projection !== 'orthographic') return false;
   if (!v.visibility || typeof v.visibility !== 'object') return false;
   if (!Array.isArray(v.visibility.hidden) || !Array.isArray(v.visibility.isolated)) return false;
-  return true;
+  return v.folder === undefined || typeof v.folder === 'string';
 }
 
 export function loadSavedViews(modelId: string): SavedView[] {

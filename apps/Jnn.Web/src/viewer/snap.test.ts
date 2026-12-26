@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SnapScene, Vec3 } from './ViewerAdapter';
-import { clipEdge, cutPolygon, findSnap, footOn } from './snap';
+import { clipEdge, cutPolygon, findSnap, footOn, joinLines } from './snap';
 import { workPlane } from './dimension';
 
 /** Straight from above, 100 px per metre; the camera is at z = 100. */
@@ -72,5 +72,37 @@ describe('edges in a section', () => {
     expect(xs(side)).toEqual([[3, 6]]);
     const u: Vec3[] = [[0, 0, 0], [6, 0, 0], [6, 0, 4], [5, 0, 4], [5, 0, 1], [1, 0, 1], [1, 0, 4], [0, 0, 4]];
     expect(xs(u)).toEqual([[0, 1], [5, 6]]);
+  });
+});
+
+describe('joinLines', () => {
+  const sorted = (lines: [Vec3, Vec3][]) =>
+    lines.map((l) => l.map((p) => p.map((v) => Math.round(v * 1000) / 1000).join()).sort().join(' ')).sort();
+
+  it('puts the pieces of a side together, whichever way they run', () => {
+    // A cut slab as the engine gives it: every side in two pieces, one per triangle.
+    const [w, h] = [6, 0.3];
+    const pieces: [Vec3, Vec3][] = [
+      [[0, 0, 0], [2, 0, 0]], [[w, 0, 0], [2.00001, 0, 0]],
+      [[w, 0, 0], [w, 0, 0.1]], [[w, 0, 0.1], [w, 0, h]],
+      [[w, 0, h], [4, 0, h]], [[0, 0, h], [4, 0, h]],
+      [[0, 0, 0], [0, 0, h]],
+    ];
+    expect(sorted(joinLines(pieces))).toEqual(sorted([[[0, 0, 0], [w, 0, 0]], [[w, 0, 0], [w, 0, h]], [[w, 0, h], [0, 0, h]], [[0, 0, 0], [0, 0, h]]]));
+  });
+
+  it('keeps the corner where another element ends', () => {
+    const lines = joinLines([[[0, 0, 0], [3, 0, 0]], [[3, 0, 0], [6, 0, 0]], [[3, 0, 0], [3, 0, 1]]]);
+    expect(lines).toHaveLength(3);
+  });
+
+  it('draws a side two elements share once, and bends stay bends', () => {
+    expect(joinLines([[[0, 0, 0], [3, 0, 0]], [[3, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 0, 0]]])).toHaveLength(1);
+    expect(joinLines([[[0, 0, 0], [3, 0, 0]], [[3, 0, 0], [6, 0, 0.1]]])).toHaveLength(2);
+  });
+
+  it('comes to an end on a closed line', () => {
+    const ring = Array.from({ length: 8 }, (_, i): Vec3 => [Math.cos((i * Math.PI) / 4), 0, Math.sin((i * Math.PI) / 4)]);
+    expect(joinLines(ring.map((p, i): [Vec3, Vec3] => [p, ring[(i + 1) % 8]!]))).toHaveLength(8);
   });
 });

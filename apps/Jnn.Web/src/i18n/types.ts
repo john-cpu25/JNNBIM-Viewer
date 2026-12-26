@@ -164,7 +164,6 @@ export interface Translations {
   'sections.empty': string;
   'sections.open': string;
   'sections.openOther': string;
-  'sections.rename': string;
   'sections.delete': string;
   'crop.show': string;
   'crop.hide': string;
@@ -243,6 +242,16 @@ export interface Translations {
   'tab.views': string;
 
   // Saved Views
+  'viewTree.folder': string;
+  'viewTree.views': string;
+  'viewTree.newFolder': string;
+  'viewTree.newSubfolder': string;
+  'viewTree.saveHere': string;
+  'viewTree.rename': string;
+  'viewTree.delete': string;
+  'viewTree.noFolder': string;
+  'viewTree.dropHere': string;
+  'savedViews.imported': string;
   'savedViews.title': string;
   'savedViews.saveCurrent': string;
   'savedViews.defaultName': string;

@@ -16,6 +16,8 @@ export interface SavedSection {
   heights: [number, number] | null;
   /** Storey of the plan it was drawn on. */
   storeyId: string | null;
+  /** Folder in the list, as a path. */
+  folder?: string;
 }
 
 export const MAX_SECTIONS = 100;
@@ -28,6 +30,7 @@ export function isSavedSection(item: unknown): item is SavedSection {
   const s = item as Partial<SavedSection> | null;
   if (!s || typeof s !== 'object' || typeof s.id !== 'string' || typeof s.name !== 'string') return false;
   if (!isPoint(s.from) || !isPoint(s.to) || !Number.isFinite(s.rotation) || typeof s.flipped !== 'boolean') return false;
+  if (s.folder !== undefined && typeof s.folder !== 'string') return false;
   if (s.depth !== null && !(Number.isFinite(s.depth) && s.depth! > 0)) return false;
   return s.heights === null || (Array.isArray(s.heights) && s.heights.length === 2 && s.heights[0] < s.heights[1]);
 }

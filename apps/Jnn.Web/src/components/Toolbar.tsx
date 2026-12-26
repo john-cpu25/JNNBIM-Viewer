@@ -119,7 +119,7 @@ export function Toolbar({ compact }: { compact: boolean }) {
         icon={state.projection === 'perspective' ? View : Box}
         label={t('toolbar.projection')}
         shortcut="P"
-        disabled={inPlan}
+        disabled={inPlan || state.sectionView !== null}
         active={state.projection === 'orthographic'}
         onClick={() => run('projection')}
       />
@@ -143,7 +143,7 @@ export function Toolbar({ compact }: { compact: boolean }) {
       <IconButton
         icon={Footprints}
         label={state.walkMode ? t('toolbar.walkExit') : t('toolbar.walk')}
-        disabled={!viewer?.capabilities.has('walk') || inPlan}
+        disabled={!viewer?.capabilities.has('walk') || inPlan || state.sectionView !== null}
         active={state.walkMode}
         onClick={() => run('toggleWalk')}
         data-testid="toggle-walk-btn"

@@ -29,6 +29,7 @@ import {
 } from '../viewer/ViewerAdapter';
 import { convertMeasureValue, loadSavedMeasureSettings, saveMeasureSettings } from '../lib/measure';
 import { DEFAULT_CUT_HEIGHT, isRange, loadViewRanges, saveViewRanges, type HeightRange, type ViewRanges } from '../lib/viewRange';
+import { allFolders, isWithin, loadFolders, movedPath, parentOf, saveFolders, MAX_FOLDERS, type Filed } from '../lib/viewFolders';
 import { loadSavedViews, mergeSavedViews, saveSavedViews, MAX_SAVED_VIEWS, type SavedView } from '../lib/savedViews';
 import { currentLocale, translate } from '../i18n';
 import { loadCategoryColors, saveCategoryColors } from '../lib/categoryColors';
@@ -113,6 +114,10 @@ export interface AppState {
   measurementsVisible: boolean;
   measurePanelOpen: boolean;
   savedViews: SavedView[];
+  /** Folders for views and sections that have to be remembered, as paths. The others follow from what is in them. */
+  viewFolders: string[];
+  /** Last one saved or opened. */
+  currentView: FiledId | null;
   selectedStoreyId: string | null;
   walkMode: boolean;
   /** With the screen split: go to what is selected in the other view. */
@@ -161,6 +166,12 @@ export interface PlanState {
   /** Where the plan was looked at when a section was drawn on it. */
   camera?: CameraState | null;
   previous: { camera: CameraState | null; section: SectionSpec | null; projection: AppState['projection'] };
+}
+
+/** Something in the tree of saved views. */
+export interface FiledId {
+  kind: 'view' | 'section';
+  id: string;
 }
 
 /** Flat view of a section drawn on a plan. The section itself is in `sections`. */
@@ -225,6 +236,13 @@ export type Action =
   | { type: 'renameSavedView'; id: string; name: string }
   | { type: 'noteSavedView'; id: string; note: string }
   | { type: 'applySavedView'; view: SavedView }
+  | { type: 'pickSavedView'; item: FiledId }
+  | { type: 'addViewFolder'; path: string }
+  /** Renames a folder or puts it into another one, with everything in it. */
+  | { type: 'moveViewFolder'; from: string; to: string }
+  /** What is in it goes to the folder above. */
+  | { type: 'deleteViewFolder'; path: string }
+  | { type: 'fileSavedView'; item: FiledId; folder: string }
   | { type: 'selectStorey'; storeyId: string | null; ghostOthers?: boolean; applySection?: boolean; section?: SectionSpec }
   | { type: 'setWalkMode'; enabled: boolean }
   | { type: 'toggleWalkMode' }
@@ -329,6 +347,31 @@ function withSections(state: AppState, sections: SavedSection[]): AppState {
   const next = { ...state, sections };
   if (saveSections(savedViewsKey(state.models), sections)) return next;
   return reducer(next, { type: 'notify', tone: 'error', text: translate('savedViews.storageFull', undefined, currentLocale()) });
+}
+
+const inFolder = <T extends Filed>(item: T, folder: string): T => ({ ...item, folder: folder || undefined });
+
+/** Saves everything the tree of views is made of. */
+function withFolders(state: AppState, change: Partial<Pick<AppState, 'savedViews' | 'sections' | 'viewFolders'>>): AppState {
+  const next = { ...state, ...change };
+  const key = savedViewsKey(state.models);
+  const kept = [
+    !change.savedViews || saveSavedViews(key, next.savedViews),
+    !change.sections || saveSections(key, next.sections),
+    !change.viewFolders || saveFolders(key, next.viewFolders),
+  ];
+  if (kept.every(Boolean)) return next;
+  return reducer(next, { type: 'notify', tone: 'error', text: translate('savedViews.storageFull', undefined, currentLocale()) });
+}
+
+/** Moves a folder with all that is in it. An empty `to` leaves the contents where the folder was. */
+function movedFolder(state: AppState, from: string, to: string): AppState {
+  const move = <T extends Filed>(items: T[]): T[] =>
+    items.some((i) => i.folder && isWithin(i.folder, from))
+      ? items.map((i) => (i.folder && isWithin(i.folder, from) ? inFolder(i, movedPath(i.folder, from, to)) : i))
+      : items;
+  const folders = state.viewFolders.map((p) => movedPath(p, from, to)).filter(Boolean);
+  return withFolders(state, { savedViews: move(state.savedViews), sections: move(state.sections), viewFolders: allFolders(folders, []) });
 }
 
 /** Section box of the plan, kept in step with its storey, cut height and crop. */
@@ -459,6 +502,8 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     measurementsVisible: true,
     measurePanelOpen: false,
     savedViews: loadSavedViews(savedViewsKey(models)),
+    viewFolders: loadFolders(savedViewsKey(models)),
+    currentView: null,
     selectedStoreyId: null,
     walkMode: false,
     followSelection: false,
@@ -603,7 +648,10 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'setCropShown':
       return { ...state, cropShown: { ...state.cropShown, ...action.shown } };
     case 'addSection':
-      return withSections(state, [...state.sections.filter((s) => s.id !== action.section.id), action.section].slice(-MAX_SECTIONS));
+      return withSections(
+        { ...state, currentView: { kind: 'section', id: action.section.id } },
+        [...state.sections.filter((s) => s.id !== action.section.id), action.section].slice(-MAX_SECTIONS),
+      );
     case 'updateSection': {
       const next = withSections(state, state.sections.map((s) => (s.id === action.id ? { ...s, ...action.patch } : s)));
       return next.sectionView?.id === action.id ? withSectionView(next) : next;
@@ -617,6 +665,7 @@ export function reducer(state: AppState, action: Action): AppState {
       const { plan, sectionView } = state;
       return withSectionView({
         ...state,
+        currentView: { kind: 'section', id: action.id },
         sectionPickMode: false,
         sectionView: {
           id: action.id,
@@ -745,6 +794,7 @@ export function reducer(state: AppState, action: Action): AppState {
         // Views saved for this set of models earlier, plus the ones made since opening the first model.
         savedViews: mergeSavedViews(state.savedViews, loadSavedViews(savedViewsKey(nextModels))),
         sections: mergeSections(state.sections, loadSections(savedViewsKey(nextModels))),
+        viewFolders: allFolders([...state.viewFolders, ...loadFolders(savedViewsKey(nextModels))], []),
         byId,
         trees,
         expanded: { spatial: defaultExpanded(trees.spatial), category: defaultExpanded(trees.category) },
@@ -764,6 +814,7 @@ export function reducer(state: AppState, action: Action): AppState {
         models: nextModels,
         savedViews: loadSavedViews(savedViewsKey(nextModels)),
         sections: loadSections(savedViewsKey(nextModels)),
+        viewFolders: loadFolders(savedViewsKey(nextModels)),
         // Its place along the line was measured with the model that leaves.
         ...(state.sectionView ? { sectionView: null, section: state.sectionView.previous.section, projection: state.sectionView.previous.projection } : {}),
         byId,
@@ -837,7 +888,7 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case 'addSavedView': {
       const nextViews = [action.view, ...state.savedViews.filter((v) => v.id !== action.view.id)].slice(0, MAX_SAVED_VIEWS);
-      return withSavedViews(state, nextViews);
+      return withSavedViews({ ...state, currentView: { kind: 'view', id: action.view.id } }, nextViews);
     }
     case 'deleteSavedView': {
       return withSavedViews(state, state.savedViews.filter((v) => v.id !== action.id));
@@ -847,9 +898,28 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case 'noteSavedView':
       return withSavedViews(state, state.savedViews.map((v) => (v.id === action.id ? { ...v, note: action.note } : v)));
+    case 'pickSavedView':
+      return { ...state, currentView: action.item };
+    case 'addViewFolder':
+      return !action.path || state.viewFolders.includes(action.path) || state.viewFolders.length >= MAX_FOLDERS
+        ? state
+        : withFolders(state, { viewFolders: allFolders([...state.viewFolders, action.path], []) });
+    case 'moveViewFolder':
+      // Not into itself.
+      return !action.to || isWithin(action.to, action.from) ? state : movedFolder(state, action.from, action.to);
+    case 'deleteViewFolder':
+      return movedFolder(state, action.path, parentOf(action.path));
+    case 'fileSavedView': {
+      const { item, folder } = action;
+      const file = <T extends Filed>(items: T[]) => items.map((i) => (i.id === item.id ? inFolder(i, folder) : i));
+      // The folder it leaves stays, even when it was the last one in it.
+      const viewFolders = allFolders(state.viewFolders, [...state.savedViews, ...state.sections]).slice(0, MAX_FOLDERS);
+      return withFolders(state, { ...(item.kind === 'view' ? { savedViews: file(state.savedViews) } : { sections: file(state.sections) }), viewFolders });
+    }
     case 'applySavedView': {
       return {
         ...state,
+        currentView: { kind: 'view', id: action.view.id },
         plan: null,
         sectionView: null,
         section: action.view.section,

@@ -290,6 +290,8 @@ export interface ViewerAdapter {
    * Turning away brings perspective back, unless `stayFlat`.
    */
   lookFrom?(direction: Vec3, options?: { stayFlat?: boolean }): AdapterResult;
+  /** Locks the camera to the direction it has while a drawn section is open: dragging only moves the drawing. */
+  setFlatSection?(on: boolean): AdapterResult;
   /** Point at height `z` under a client pixel. */
   screenToModel?(clientX: number, clientY: number, z: number): Vec3 | null;
   /** Point of a plane under a client pixel. */

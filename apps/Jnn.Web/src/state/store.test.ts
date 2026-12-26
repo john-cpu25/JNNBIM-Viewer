@@ -178,3 +178,44 @@ describe('auto-rotate state (v0.6.0)', () => {
     localStorage.removeItem('jnn-auto-rotate');
   });
 });
+
+describe('folders for saved views and sections', () => {
+  const view = (id: string, folder?: string) => ({
+    id, folder, name: id, camera: { position: [0, 0, 1] as Vec3, target: [0, 0, 0] as Vec3, projection: 'perspective' as const },
+    section: null, visibility: { hidden: [], isolated: [] }, xray: false, thumbnail: '', createdAt: 1,
+  });
+  const section = (id: string, folder?: string) => ({
+    id, folder, name: id, from: [0, 0, 0] as Vec3, to: [5, 0, 0] as Vec3, rotation: 0, flipped: false, depth: null, heights: null, storeyId: null,
+  });
+  const folders = (s: ReturnType<typeof init>) => [s.viewFolders, s.savedViews.map((v) => v.folder), s.sections.map((x) => x.folder)];
+  beforeEach(() => localStorage.clear());
+
+  it('move with everything in them, and leave it behind when deleted', () => {
+    let s = init();
+    s = reducer(s, { type: 'addViewFolder', path: 'Basement' });
+    s = reducer(s, { type: 'addSavedView', view: view('v', 'Basement') });
+    s = reducer(s, { type: 'addSection', section: section('x') });
+    s = reducer(s, { type: 'fileSavedView', item: { kind: 'section', id: 'x' }, folder: 'Basement/Ramp' });
+    expect(folders(s)).toEqual([['Basement'], ['Basement'], ['Basement/Ramp']]);
+    s = reducer(s, { type: 'moveViewFolder', from: 'Basement', to: 'Cores/P1' });
+    expect(folders(s)).toEqual([['Cores', 'Cores/P1'], ['Cores/P1'], ['Cores/P1/Ramp']]);
+    // Not into itself.
+    expect(reducer(s, { type: 'moveViewFolder', from: 'Cores', to: 'Cores/P1/Cores' })).toBe(s);
+    // All of it is there the next time.
+    expect(folders(init())).toEqual(folders(s));
+    s = reducer(s, { type: 'deleteViewFolder', path: 'Cores/P1' });
+    expect(folders(s)).toEqual([['Cores'], ['Cores'], ['Cores/Ramp']]);
+    s = reducer(s, { type: 'deleteViewFolder', path: 'Cores' });
+    expect(folders(s)).toEqual([[], [undefined], ['Ramp']]);
+    expect(folders(init())).toEqual(folders(s));
+  });
+
+  it('stay when the last view leaves, and the last one saved or opened is known', () => {
+    let s = reducer(init(), { type: 'addSavedView', view: view('v', 'Roof') });
+    expect(s.currentView).toEqual({ kind: 'view', id: 'v' });
+    s = reducer(s, { type: 'fileSavedView', item: { kind: 'view', id: 'v' }, folder: '' });
+    expect(folders(s)).toEqual([['Roof'], [undefined], []]);
+    s = reducer(s, { type: 'addSection', section: section('x') });
+    expect(s.currentView).toEqual({ kind: 'section', id: 'x' });
+  });
+});

@@ -18,6 +18,7 @@ const OWN = [
 const SHARED = [
   'model', 'models', 'byId', 'trees', 'treeMode', 'expanded', 'search', 'selection', 'sections', 'categoryColors', 'theme', 'explorerOpen',
   'propertiesOpen', 'rightTab', 'navigation', 'settingsOpen', 'mobilePane', 'notices', 'measureSettings', 'viewRanges', 'savedViews',
+  'viewFolders', 'currentView',
 ] as const satisfies readonly (keyof AppState)[];
 
 export type OwnState = Pick<AppState, (typeof OWN)[number]>;
