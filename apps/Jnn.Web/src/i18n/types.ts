@@ -520,6 +520,15 @@ export interface Translations {
   'settings.orbitAroundSelection': string;
   'settings.langVi': string;
   'settings.langEn': string;
+  'settings.selectionColor': string;
+  'settings.selectionColorHint': string;
+  'settings.selectionColorOther': string;
+  'settings.selectionOrange': string;
+  'settings.selectionBlue': string;
+  'settings.selectionGreen': string;
+  'settings.selectionRed': string;
+  'settings.selectionPurple': string;
+  'settings.selectionYellow': string;
   'settings.cacheStatusLabel': string;
   'settings.cacheStatusActive': string;
   'settings.cacheStatusUnsupported': string;

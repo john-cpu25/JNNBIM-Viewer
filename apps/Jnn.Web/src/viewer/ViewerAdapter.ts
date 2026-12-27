@@ -319,6 +319,8 @@ export interface ViewerAdapter {
    * own material. `null`: none. Transparent materials stay transparent.
    */
   setElementColors?(colors: ReadonlyMap<string, string> | null): AdapterResult;
+  /** Colour of selected elements, CSS hex. Elements under the cursor get a lighter one. */
+  setSelectionColor?(color: string): AdapterResult;
   setXray(enabled: boolean): AdapterResult;
   setGridVisible?(visible: boolean): AdapterResult;
   setTheme(theme: 'light' | 'dark'): void;

@@ -12,6 +12,23 @@ const DRAWN_INSIDE = 0.01;
 /** Selected elements lie over the others. */
 const LIT_INSIDE = 0.006;
 
+/**
+ * Everything one plane cuts lies in that plane, also where elements overlap: which of them shows is
+ * settled in steps of depth, too small to see. First the fills, then the lines, and over both of
+ * them what is selected.
+ */
+const FILL_STEP = 2;
+const FILLS = 32;
+const LINES = FILLS + 4;
+const LIT_FILLS = LINES + 4;
+const LIT_LINES = LIT_FILLS + 4;
+
+/** How dark an outline is next to its fill. From far away thin walls are nothing but outline: it has to keep the colour. */
+const OUTLINE = 0.2;
+const LIT_OUTLINE = 0.5;
+
+const layer = (units: number) => ({ polygonOffset: units > 0, polygonOffsetUnits: -units });
+
 /** The part of a That Open model that is needed to cut it. */
 export interface CuttableModel {
   object: { matrixWorld: THREE.Matrix4 };
@@ -32,6 +49,11 @@ function reach(box: THREE.Box3, { normal: n, constant }: THREE.Plane): [number, 
   const size = [box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z] as const;
   const steps = [n.x * size[0], n.y * size[1], n.z * size[2]] as const;
   return [c + steps.reduce((s, v) => s + Math.min(v, 0), 0), c + steps.reduce((s, v) => s + Math.max(v, 0), 0)];
+}
+
+function meets(box: THREE.Box3, plane: THREE.Plane): boolean {
+  const [low, high] = reach(box, plane);
+  return low <= CUT_INSIDE && high >= 0;
 }
 
 /** Cuts one model by planes. Remembers where its elements are, so that only those on a plane are looked at. */
@@ -60,11 +82,30 @@ export class ModelCutter {
 
   /** Where the plane cuts the elements that are `shown`. */
   async cut(plane: THREE.Plane, shown: (localId: number) => boolean): Promise<CutShape> {
-    const ids = (await this.elements()).flatMap(({ id, box }) => {
-      const [low, high] = reach(box, plane);
-      return low <= CUT_INSIDE && high >= 0 && shown(id) ? [id] : [];
-    });
-    return this.section(this.local(plane), ids);
+    const cut = (await this.elements()).filter(({ id, box }) => meets(box, plane) && shown(id));
+    return this.section(this.local(plane), cut.map((e) => e.id));
+  }
+
+  /** The same, apart for each colour. `size` is how large the elements of it are on average. */
+  async cutByColor(
+    plane: THREE.Plane,
+    shown: (localId: number) => boolean,
+    colorOf: (localId: number) => string | undefined,
+  ): Promise<{ shape: CutShape; color: string | undefined; size: number }[]> {
+    const groups = new Map<string | undefined, { ids: number[]; size: number }>();
+    for (const { id, box } of await this.elements()) {
+      if (!meets(box, plane) || !shown(id)) continue;
+      const color = colorOf(id);
+      const group = groups.get(color) ?? { ids: [], size: 0 };
+      groups.set(color, group);
+      group.ids.push(id);
+      group.size += box.min.distanceTo(box.max);
+    }
+    const out = [];
+    for (const [color, { ids, size }] of groups) {
+      out.push({ shape: await this.section(this.local(plane), ids), color, size: size / ids.length });
+    }
+    return out;
   }
 
   /** The engine has room for a fixed number of lines and drops the rest without a word. */
@@ -116,7 +157,19 @@ export function covers({ points: p, triangles }: CutShape, at: THREE.Vector3, no
   return false;
 }
 
-/** Dark fill and outline where one plane cuts through the models, and the lines of it to snap to. */
+interface CutLook {
+  fill: THREE.Material;
+  line: LineMaterial;
+}
+
+/** What one plane cuts of a model. */
+interface CutPart {
+  shape: CutShape;
+  matrix: THREE.Matrix4;
+  look: CutLook;
+}
+
+/** Fill and outline where one plane cuts through the models, and the lines of it to snap to. */
 export class SectionCut {
   readonly object = new THREE.Group();
   private lines: [Vec3, Vec3][] | null = null;
@@ -124,17 +177,16 @@ export class SectionCut {
   constructor(
     /** Keeps what lies on the side of its normal. */
     readonly plane: THREE.Plane,
-    private readonly parts: { shape: CutShape; matrix: THREE.Matrix4 }[],
-    materials: { line: LineMaterial; fill: THREE.Material },
+    private readonly parts: CutPart[],
     private readonly inside = DRAWN_INSIDE,
   ) {
-    for (const { shape, matrix } of parts) {
+    for (const { shape, matrix, look } of parts) {
       if (shape.points.length === 0) continue;
       const fill = new THREE.Mesh(
         new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(shape.points, 3)).setIndex(shape.triangles),
-        materials.fill,
+        look.fill,
       );
-      const outline = new LineSegments2(new LineSegmentsGeometry().setPositions(shape.points), materials.line);
+      const outline = new LineSegments2(new LineSegmentsGeometry().setPositions(shape.points), look.line);
       this.object.add(fill, outline);
       for (const o of [fill, outline]) o.applyMatrix4(matrix);
     }
@@ -191,6 +243,8 @@ export interface ShownModel {
   model: CuttableModel;
   shown(localId: number): boolean;
   selected(localId: number): boolean;
+  /** Colour the element is painted in, if any. */
+  color(localId: number): string | undefined;
 }
 
 export interface CutHit {
@@ -232,11 +286,27 @@ export class SectionCuts {
   private litRound = 0;
   private working = false;
   private disposed = false;
+  /** Of elements that are not selected: fills by colour and by place in the order they lie over each other, lines by colour. */
+  private readonly fills = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly lines = new Map<string, LineMaterial>();
+  private readonly lit: { fill: THREE.MeshBasicMaterial; line: LineMaterial };
 
   constructor(
     private readonly models: () => ShownModel[],
-    private readonly materials: { line: LineMaterial; fill: THREE.Material; lit: THREE.Material },
-  ) {}
+    /** Of elements without a colour. */
+    private readonly plain: { fill: THREE.MeshBasicMaterial; line: LineMaterial },
+    litColor: string,
+  ) {
+    Object.assign(plain.line, layer(LINES));
+    this.lit = { fill: Object.assign(plain.fill.clone(), layer(LIT_FILLS)), line: Object.assign(plain.line.clone(), layer(LIT_LINES)) };
+    this.litColor = litColor;
+  }
+
+  /** Colour of the elements that are selected. */
+  set litColor(color: string) {
+    this.lit.fill.color.set(color);
+    this.lit.line.color.set(color).multiplyScalar(LIT_OUTLINE);
+  }
 
   /** Planes that cut through the models. Those `later` holds for keep the picture they have for now. */
   show(planes: readonly THREE.Plane[], later: (plane: THREE.Plane) => boolean = () => false): void {
@@ -257,7 +327,7 @@ export class SectionCuts {
     void this.work();
   }
 
-  /** After a model came, went, or shows other elements. */
+  /** After a model came, went, or shows other elements or colours. */
   modelsChanged(): void {
     this.round++;
     void this.work();
@@ -272,7 +342,8 @@ export class SectionCuts {
     this.disposed = true;
     this.show([]);
     this.object.removeFromParent();
-    for (const material of Object.values(this.materials)) material.dispose();
+    const looks = [this.plain, this.lit].flatMap((look) => Object.values(look));
+    for (const material of [...looks, ...this.fills.values(), ...this.lines.values()]) material.dispose();
   }
 
   /** Nearest place where a line of sight meets something that is cut, unless one of the `clip` planes hides it. */
@@ -340,13 +411,42 @@ export class SectionCuts {
     return cutter;
   }
 
-  /** Cuts what `which` holds for. */
-  private async parts(at: THREE.Plane, which: (model: ShownModel, localId: number) => boolean) {
-    const out: { shape: CutShape; matrix: THREE.Matrix4 }[] = [];
-    for (const m of this.models()) {
-      out.push({ shape: await this.cutter(m.model).cut(at, (id) => which(m, id)), matrix: m.model.object.matrixWorld.clone() });
+  private async selectedParts(at: THREE.Plane): Promise<CutPart[]> {
+    const out: CutPart[] = [];
+    for (const { model, shown, selected } of this.models()) {
+      const shape = await this.cutter(model).cut(at, (id) => shown(id) && selected(id));
+      out.push({ shape, matrix: model.object.matrixWorld.clone(), look: this.lit });
     }
     return out;
+  }
+
+  /** Everything that shows, painted elements in their colour. */
+  private async shownParts(at: THREE.Plane): Promise<CutPart[]> {
+    const out: (Omit<CutPart, 'look'> & { color: string | undefined; size: number })[] = [];
+    for (const { model, shown, color } of this.models()) {
+      const matrix = model.object.matrixWorld.clone();
+      for (const part of await this.cutter(model).cutByColor(at, shown, color)) out.push({ ...part, matrix });
+    }
+    // Where two are in the same place, the smaller ones show: a column in a slab. `elementAt` picks them that way too.
+    return out.sort((a, b) => b.size - a.size).map(({ color, ...part }, i) => ({ ...part, look: this.look(color, i) }));
+  }
+
+  private look(color: string | undefined, order: number): CutLook {
+    const key = `${color ?? ''}/${order}`;
+    let fill = this.fills.get(key);
+    if (!fill) {
+      fill = Object.assign(this.plain.fill.clone(), layer(Math.min(FILL_STEP * order, FILLS)));
+      if (color) fill.color.set(color);
+      this.fills.set(key, fill);
+    }
+    if (!color) return { fill, line: this.plain.line };
+    let line = this.lines.get(color);
+    if (!line) {
+      line = Object.assign(this.plain.line.clone(), layer(LINES));
+      line.color.set(color).multiplyScalar(OUTLINE);
+      this.lines.set(color, line);
+    }
+    return { fill, line };
   }
 
   /** Makes the missing cuts one by one, always for where the planes are by then. */
@@ -360,7 +460,7 @@ export class SectionCuts {
       try {
         if (plane) {
           const at = plane.clone();
-          const cut = new SectionCut(at, await this.parts(at, (m, id) => m.shown(id)), this.materials);
+          const cut = new SectionCut(at, await this.shownParts(at));
           const now = this.planes.includes(plane) ? plane : this.planes.find((p) => cut.isOf(p));
           if (!now || this.disposed) {
             cut.dispose();
@@ -373,8 +473,7 @@ export class SectionCuts {
           old?.cut.dispose();
         } else if (unlit) {
           const at = unlit.cut.plane;
-          const materials = { ...this.materials, fill: this.materials.lit };
-          const lit = new SectionCut(at, await this.parts(at, (m, id) => m.shown(id) && m.selected(id)), materials, LIT_INSIDE);
+          const lit = new SectionCut(at, await this.selectedParts(at), LIT_INSIDE);
           if (!this.entries.includes(unlit)) {
             lit.dispose();
             continue;

@@ -140,6 +140,7 @@ JNN BIM Viewer vẫn giữ 2 sơ đồ cũ: **Revit** và **Cổ điển (Classi
 - Mới mở web, mô hình luôn có màu xám mặc định. Bấm nút bảng màu trên thanh công cụ hoặc phím `K` để vào chế độ tô màu.
 - Bấm ô màu cạnh từng category để tự chọn màu. Category chưa chọn thì vẫn giữ màu xám. Bấm **✕** ở từng dòng để bỏ màu, hoặc **Bỏ hết màu**.
 - Bấm `K` lần nữa để về màu xám. Các màu đã chọn được nhớ trên trình duyệt, lần sau bật lại là có.
+- Trên mặt bằng và mặt cắt, phần bị cắt qua cũng mang màu của category: ruột tô đúng màu đã chọn, viền là sắc đậm hơn của màu đó.
 
 ### 2.4b. Tab view như Revit
 - Mỗi mặt bằng, mặt cắt và góc nhìn 3D nằm trong một tab phía trên vùng xem. Bấm tab để chuyển, app về đúng chỗ và độ phóng đang xem.
@@ -254,6 +255,7 @@ Chuyển sang tab **"Rules"** ở thanh bên phải để truy cập bảng ki�
 - **Phím Ctrl + Click:** Thêm hoặc bớt từng cấu kiện vào vùng chọn hiện thời. Hỗ trợ thao tác đồng bộ trực tiếp trên không gian 3D lẫn trên Cây mô hình Explorer.
 - **Huy hiệu số lượng chọn (Selection Badge):** Hiển thị trực quan số cấu kiện đang được chọn trên thanh công cụ Toolbar kèm nút hủy chọn nhanh (`Esc`).
 - **Tổng hợp khối lượng tự động:** Bảng thuộc tính bên phải tính thể tích, diện tích sàn và bảng chi tiết theo loại cho mọi cấu kiện đang chọn. Bấm vào tên tầng trên cây mô hình là có ngay khối lượng cả tầng.
+- **Đổi màu cấu kiện đang chọn:** Mặc định là màu cam. Vào **Cài đặt** (biểu tượng bánh răng) → **Màu khi chọn đối tượng**, bấm một màu có sẵn hoặc **Màu khác** để tự chọn. Màu này dùng cho cả 3D, mặt bằng và mặt cắt, và được nhớ trên trình duyệt.
 
 ### 8.2. Kéo khung chọn vùng (Window & Crossing Selection)
 Thao tác rê chuột kéo khung trên nền mô hình 3D theo chuẩn CAD/BIM chuyên nghiệp:

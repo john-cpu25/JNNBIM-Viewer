@@ -32,6 +32,7 @@ import { allFolders, isWithin, loadFolders, movedPath, parentOf, saveFolders, MA
 import { loadSavedViews, mergeSavedViews, saveSavedViews, MAX_SAVED_VIEWS, type SavedView } from '../lib/savedViews';
 import { currentLocale, translate } from '../i18n';
 import { loadCategoryColors, saveCategoryColors } from '../lib/categoryColors';
+import { loadSelectionColor, saveSelectionColor } from '../lib/selectionColor';
 import { loadAutoRotate, saveAutoRotate } from '../lib/autoRotatePref';
 
 export type Theme = 'light' | 'dark';
@@ -85,6 +86,8 @@ export interface AppState {
   colorFilter: boolean;
   /** Colours the user picked, by category. A category without one keeps its material. */
   categoryColors: Record<string, string>;
+  /** Colour of selected elements. */
+  selectionColor: string;
   projection: 'perspective' | 'orthographic';
   theme: Theme;
   explorerOpen: boolean;
@@ -221,6 +224,7 @@ export type Action =
   | { type: 'toggleXray' }
   | { type: 'setXray'; enabled: boolean }
   | { type: 'setProjection'; projection: AppState['projection'] }
+  | { type: 'setSelectionColor'; color: string }
   | { type: 'setTheme'; theme: Theme }
   | { type: 'togglePanel'; panel: 'explorer' | 'properties'; open?: boolean }
   | { type: 'setRightTab'; tab: 'properties' | 'clash' | 'rules' | 'views' }
@@ -479,6 +483,7 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     xray: false,
     colorFilter: false,
     categoryColors: loadCategoryColors(),
+    selectionColor: loadSelectionColor(),
     projection: 'perspective',
     theme,
     explorerOpen: panels.explorer,
@@ -690,6 +695,9 @@ export function reducer(state: AppState, action: Action): AppState {
       saveCategoryColors(categoryColors);
       return { ...state, categoryColors };
     }
+    case 'setSelectionColor':
+      saveSelectionColor(action.color);
+      return { ...state, selectionColor: action.color };
     case 'toggleXray':
       return { ...state, xray: !state.xray };
     case 'setXray':
@@ -745,6 +753,7 @@ export function reducer(state: AppState, action: Action): AppState {
         gridVisible: state.gridVisible,
         colorFilter: state.colorFilter,
         categoryColors: state.categoryColors,
+        selectionColor: state.selectionColor,
         navigation: state.navigation,
         autoRotate: state.autoRotate,
         settingsOpen: state.settingsOpen,

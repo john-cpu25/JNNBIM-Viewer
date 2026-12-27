@@ -86,6 +86,7 @@ import { createGroundGrid, groundGridSpec } from './groundGrid';
 import { SectionGizmo, type HandleId } from './sectionGizmo';
 import { axisDragParam, clampBox, snapValue } from './sectionMath';
 import { convertMeasureValue, quantityPrecision } from '../lib/measure';
+import { SELECTION_COLOR, hoverColor } from '../lib/selectionColor';
 import { clipEdge, cutPolygon, findSnap } from './snap';
 
 // Global patch for WebIFC 0.0.78 StreamMeshes signature mismatch
@@ -140,6 +141,9 @@ const THEME_COLORS = {
   light: 0xeef0f2,
   dark: 0x15181c,
 } as const;
+
+/** The engine lets a new look of an item inherit from the one before what is not named here. */
+const NOTHING_KEPT = { _explicitProps: ['color', 'opacity', 'transparent', 'renderedFaces'] };
 
 const PRESET_DIRS: Record<ViewPreset, Vec3> = {
   iso: [1, -1, 0.8],
@@ -268,6 +272,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private activeHighlightStyles = new Set<string>();
   /** Colours of setElementColors(), per model id. */
   private elementColors = new Map<string, Map<number, string>>();
+  private selectionColor: string = SELECTION_COLOR;
   private readonly itemColors = new ItemColors();
   private xray = false;
   private highlighter: OBCF.Highlighter | null = null;
@@ -1313,6 +1318,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
                   model,
                   shown: (localId: number) => isVisible(`${id}:${localId}`, this.visibility),
                   selected: (localId: number) => this.selection.has(`${id}:${localId}`),
+                  color: (localId: number) => this.elementColors.get(id)?.get(localId),
                 },
               ]
             : [],
@@ -1320,8 +1326,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       {
         line: new LineMaterial({ color: 0x11161d, linewidth: 2 }),
         fill: new THREE.MeshBasicMaterial({ color: 0x4a5568, side: THREE.DoubleSide }),
-        lit: new THREE.MeshBasicMaterial({ color: 0xf08c2e, side: THREE.DoubleSide }),
       },
+      this.selectionColor,
     );
     world.scene.three.add(this.cuts.object);
 
@@ -1480,14 +1486,13 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       },
     });
 
-    // Highlighter setup with accent orange selection and lighter hover
     const highlighter = this.components.get(OBCF.Highlighter);
     this.highlighter = highlighter;
     await highlighter.setup({
       world: this.world,
       selectName: 'select',
       selectMaterialDefinition: {
-        color: new THREE.Color(0xf08c2e),
+        color: new THREE.Color(this.selectionColor),
         renderedFaces: 0,
         opacity: 1,
         transparent: false,
@@ -1499,11 +1504,13 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     highlighter.updateColors = () => this.repaint(false);
 
     highlighter.styles.set('hover', {
-      color: new THREE.Color(0xf59f00),
+      color: new THREE.Color(hoverColor(this.selectionColor)),
       renderedFaces: 0,
       opacity: 0.8,
       transparent: true,
     });
+    // It may have been picked while the highlighter was being set up.
+    this.applySelectionColor();
 
     if (this.selection.size > 0) {
       const modelIdMap = this.toModelIdMap([...this.selection]);
@@ -3178,7 +3185,23 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return okVoid;
   }
 
+  setSelectionColor(color: string): AdapterResult {
+    if (color === this.selectionColor) return okVoid;
+    this.selectionColor = color;
+    this.applySelectionColor();
+    void this.repaint(false);
+    return okVoid;
+  }
+
+  private applySelectionColor(): void {
+    if (this.cuts) this.cuts.litColor = this.selectionColor;
+    // Setting a style anew would make the highlighter forget which elements have it.
+    this.highlighter?.styles.get('select')?.color.set(this.selectionColor);
+    this.highlighter?.styles.get('hover')?.color.set(hoverColor(this.selectionColor));
+  }
+
   setElementColors(colors: ReadonlyMap<string, string> | null): AdapterResult {
+    const before = this.elementColors.size;
     this.elementColors.clear();
     for (const [id, color] of colors ?? []) {
       const { targetModelId, localId } = this.parseElementId(id);
@@ -3188,6 +3211,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       items.set(localId, color);
     }
     void this.repaint(true);
+    if (before > 0 || this.elementColors.size > 0) this.cuts?.modelsChanged();
     return okVoid;
   }
 
@@ -3198,18 +3222,23 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     const work: Promise<unknown>[] = [];
     for (const [modelId, { model }] of this.modelsMap) {
       const highlights = new Map<number, string>();
+      const definitions = new Map<string, object>();
       // Highest priority first.
       for (const style of (highlighter as any).getStylesByPriority() as string[]) {
-        if (!highlighter.styles.get(style)) continue;
-        for (const id of highlighter.selection[style]?.[modelId] ?? []) if (!highlights.has(id)) highlights.set(id, style);
+        const found = highlighter.styles.get(style);
+        if (!found) continue;
+        const { priority: _, ...definition } = found;
+        // With its colour in the name, a style whose colour was changed counts as another one.
+        const name = `${style}#${definition.color.getHexString()}`;
+        definitions.set(name, { ...definition, ...NOTHING_KEPT, color: definition.color.clone(), customId: name });
+        for (const id of highlighter.selection[style]?.[modelId] ?? []) if (!highlights.has(id)) highlights.set(id, name);
       }
-      const { reset, highlight, color } = this.itemColors.change(model, highlights, this.elementColors.get(modelId), colorsChanged);
+      const { highlight, color, reset } = this.itemColors.change(model, highlights, this.elementColors.get(modelId), colorsChanged);
+      for (const [name, ids] of highlight) work.push(model.highlight(ids, definitions.get(name) as any));
+      for (const [css, ids] of color) {
+        work.push(model.highlight(ids, { ...NOTHING_KEPT, preserveOriginalMaterial: true, color: new THREE.Color(css) } as any));
+      }
       if (reset.length > 0) work.push(model.resetHighlight(reset));
-      for (const [style, ids] of highlight) {
-        const { priority: _, ...definition } = highlighter.styles.get(style) as any;
-        work.push(model.highlight(ids, { ...definition, customId: style }));
-      }
-      for (const [css, ids] of color) work.push(model.setColor(ids, new THREE.Color(css)));
     }
     if (work.length > 0) work.push(this.fragments.core.update(true));
     await Promise.allSettled(work);

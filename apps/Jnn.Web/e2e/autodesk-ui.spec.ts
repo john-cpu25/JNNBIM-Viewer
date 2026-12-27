@@ -382,6 +382,30 @@ test('colour filter: grey until a colour is picked, and the colour survives hove
   await page.keyboard.press('k');
   await expect(page.getByTestId('color-filter-panel')).toBeVisible();
   expect(await painted(category)).toBe('none');
+  /** How much of the picture is pure red and pure blue, in the light or in the shade. */
+  const drawn = () =>
+    page.evaluate(async () => {
+      const img = new Image();
+      img.src = (await (window.__jnn!.viewer as any).captureScreenshot({ mimeType: 'image/png' })) as string;
+      await img.decode();
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.width, img.height];
+      const g = c.getContext('2d')!;
+      g.drawImage(img, 0, 0);
+      const px = g.getImageData(0, 0, c.width, c.height).data;
+      const seen = { red: false, blue: false };
+      for (let i = 0; i < px.length; i += 4) {
+        const [r, gr, b] = [px[i]!, px[i + 1]!, px[i + 2]!];
+        if (r > 60 && gr < 6 && b < 6) seen.red = true;
+        if (b > 60 && gr < 6 && r < 6) seen.blue = true;
+      }
+      return seen;
+    });
+  // Another colour for the only category that is painted: the engine has to draw it as well, not just know it.
+  await page.getByTestId(`category-color-${category}`).fill('#ff0000');
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({ red: true, blue: false });
+  await page.getByTestId(`category-color-${category}`).fill('#0000ff');
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({ red: false, blue: true });
   await page.getByTestId(`category-color-${category}`).fill('#e67e22');
   await expect.poll(() => painted(category)).toBe('e67e22');
 

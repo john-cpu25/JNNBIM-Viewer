@@ -66,11 +66,12 @@ describe('ModelCutter', () => {
 
 describe('SectionCuts', () => {
   const settle = () => new Promise((done) => setTimeout(done, 5));
-  const start = (hidden = new Set<number>(), selected = new Set<number>()) => {
-    const { model, getSection } = boxes([box(0), box(2)]);
+  const start = (hidden = new Set<number>(), selected = new Set<number>(), colors = new Map<number, string>(), all = [box(0), box(2)]) => {
+    const { model, getSection } = boxes(all);
     const cuts = new SectionCuts(
-      () => [{ id: 'm', model, shown: (id) => !hidden.has(id), selected: (id) => selected.has(id) }],
-      { line: new LineMaterial(), fill: new THREE.MeshBasicMaterial(), lit: new THREE.MeshBasicMaterial() },
+      () => [{ id: 'm', model, shown: (id) => !hidden.has(id), selected: (id) => selected.has(id), color: (id) => colors.get(id) }],
+      { line: new LineMaterial(), fill: new THREE.MeshBasicMaterial({ color: '#4a5568' }) },
+      '#ff8800',
     );
     return { cuts, getSection };
   };
@@ -129,6 +130,53 @@ describe('SectionCuts', () => {
     expect(await cuts.elementAt(cuts.hit(down(2.5), [top], true)!)).toEqual({ modelId: 'm', localId: 1 });
     // From below there is no cut to see.
     expect(cuts.hit(new THREE.Ray(new THREE.Vector3(0.5, -5, 0.5), new THREE.Vector3(0, 1, 0)), [top], true)).toBeNull();
+  });
+
+  /** The fills as they are drawn, by how far each is brought to the front. */
+  const fills = (cuts: SectionCuts) =>
+    cuts.object.children
+      .flatMap((cut) => cut.children)
+      .flatMap((o) => (o instanceof THREE.Mesh && o.material instanceof THREE.MeshBasicMaterial ? [o.material] : []))
+      .sort((a, b) => b.polygonOffsetUnits - a.polygonOffsetUnits)
+      .map((m) => `#${m.color.getHexString()}`);
+
+  it('fills what is painted in its colour, and goes back to grey', async () => {
+    const colors = new Map([[1, '#ff0000']]);
+    const { cuts, getSection } = start(undefined, undefined, colors);
+    const top = below(1.5);
+    cuts.show([top]);
+    await settle();
+    expect(fills(cuts).sort()).toEqual(['#4a5568', '#ff0000']);
+    // Both can still be measured and picked.
+    expect(cuts.hit(down(0.5), [top], true)).not.toBeNull();
+    expect(cuts.hit(down(2.5), [top], true)).not.toBeNull();
+    expect(cuts.linesNear(down(2.05), down(2.15), [top], true)).toHaveLength(1);
+
+    colors.set(0, '#ff0000');
+    cuts.modelsChanged();
+    await settle();
+    expect(fills(cuts)).toEqual(['#ff0000']);
+
+    colors.clear();
+    getSection.mockClear();
+    cuts.modelsChanged();
+    await settle();
+    expect(fills(cuts)).toEqual(['#4a5568']);
+    expect(getSection).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the smaller of two that overlap, and the selection over both', async () => {
+    const slab = new THREE.Box3(new THREE.Vector3(0, 1, 0), new THREE.Vector3(30, 2, 30));
+    const selected = new Set<number>();
+    const { cuts } = start(undefined, selected, new Map([[0, '#ff0000'], [1, '#0000ff']]), [box(3), slab]);
+    cuts.show([below(1.5)]);
+    await settle();
+    expect(fills(cuts)).toEqual(['#0000ff', '#ff0000']);
+    cuts.litColor = '#00ff00';
+    selected.add(1);
+    cuts.selectionChanged();
+    await settle();
+    expect(fills(cuts)).toEqual(['#0000ff', '#ff0000', '#00ff00']);
   });
 
   it('follows what is hidden and what is selected', async () => {

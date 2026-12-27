@@ -190,3 +190,67 @@ test('saved views and sections are kept in folders', async ({ page }) => {
   const s = await state(page);
   expect([s.viewFolders, s.savedViews[0].folder, s.sections[0].folder]).toEqual([[], undefined, undefined]);
 });
+
+test('a cut has the colours of the filter, and what is selected the one from the settings', async ({ page }) => {
+  test.setTimeout(240_000);
+  await start(page);
+  await drawSection(page);
+  await expect.poll(() => cuts(page)).toBeGreaterThan(0);
+  // A click right after the line is taken for the second half of a double click.
+  await page.waitForTimeout(1200);
+  /** Colours of the cuts as they are drawn: of everything, and of what is selected. */
+  const fills = (which: 'cut' | 'lit') =>
+    page.evaluate((which) => {
+      const found = (window.__jnn!.viewer as any).cuts.entries.flatMap((e: any) => e[which]?.object.children ?? []);
+      return [...new Set<string>(found.filter((o: any) => !o.isLineSegments2).map((o: any) => `#${o.material.color.getHexString()}`))];
+    }, which);
+  const grey = await fills('cut');
+  expect(grey).toHaveLength(1);
+
+  await page.keyboard.press('k');
+  await page.getByTestId('category-color-IfcWall').fill('#8e44ad');
+  await expect.poll(async () => (await fills('cut')).sort()).toEqual([...grey, '#8e44ad'].sort());
+  await page.getByTestId('color-filter-close').click();
+  await expect.poll(() => fills('cut')).toEqual(grey);
+
+  /** Colour of the selected elements as the engine has it. */
+  const highlight = () =>
+    page.evaluate(async () => {
+      const ids = (window.__jnn!.getState() as any).selection as string[];
+      const [[modelId, { model }]] = [...(window.__jnn!.viewer as any).modelsMap];
+      const byte = (c: number) => Math.round((c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055) * 255);
+      const looks = (await model.getHighlight(ids.map((id) => Number(id.slice(modelId.length + 1))))) as any[];
+      // The project and its storeys have no shape to paint.
+      const css = looks.filter(Boolean).map(({ color: { r, g, b } }) => `#${[r, g, b].map((c) => byte(c).toString(16).padStart(2, '0')).join('')}`);
+      return [...new Set(css)].join();
+    });
+  const at = await page.evaluate(() => {
+    const r = document.querySelector('[data-testid=viewer-host]')!.getBoundingClientRect();
+    for (let y = r.top + 90; y < r.bottom - 110; y += 6) {
+      for (let x = r.left + 60; x < r.right - 60; x += 6) if ((window.__jnn!.viewer as any).cutAt(x, y)) return { x, y };
+    }
+    return null;
+  });
+  await page.mouse.click(at!.x, at!.y);
+  await expect.poll(async () => (await state(page)).selection.length).toBe(1);
+  // Not under the cursor any more.
+  await page.mouse.move(at!.x, 5);
+  await expect.poll(highlight).toBe('#f08c2e');
+  await expect.poll(() => fills('lit')).toEqual(['#f08c2e']);
+  await page.getByTestId('settings-btn').click();
+  await page.getByTestId('selection-color-1c7ed6').click();
+  await expect(page.getByTestId('selection-color-1c7ed6')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(highlight).toBe('#1c7ed6');
+  await expect.poll(() => fills('lit')).toEqual(['#1c7ed6']);
+  await page.getByTestId('selection-color-other').fill('#00aa88');
+  await page.getByTestId('close-settings-btn').click();
+  await expect.poll(highlight).toBe('#00aa88');
+
+  // Remembered for the next visit.
+  await page.reload();
+  await expect(page.getByTestId('viewer-host')).toHaveAttribute('data-status', 'ready');
+  await openArch(page);
+  await page.keyboard.press('Control+a');
+  await expect.poll(async () => (await state(page)).selection.length).toBeGreaterThan(0);
+  await expect.poll(highlight).toBe('#00aa88');
+});

@@ -11,6 +11,7 @@ import type { JnnElement, JnnModel } from '../domain/model';
 import { boundsOf, center as boundsCenter, elementBounds, isEmpty, size as boundsSize } from '../domain/bounds';
 import { isVisible, type VisibilityState } from '../domain/visibility';
 import { categoryStyle } from './categoryStyle';
+import { SELECTION_COLOR } from '../lib/selectionColor';
 import {
   Emitter,
   fail,
@@ -62,7 +63,6 @@ const THEMES = {
   dark: { background: 0x15181c, edge: 0x07090b, edgeOpacity: 0.55, grid: 0x2b3138, gridCenter: 0x3a424b, plane: 0xf08c2e },
 } as const;
 
-const SELECT_COLOR = new THREE.Color(0xf08c2e);
 const HOVER_EMISSIVE = new THREE.Color(0x3a2a14);
 
 const toThree = (p: Vec3) => new THREE.Vector3(p[0], p[2], -p[1]);
@@ -144,6 +144,7 @@ export class ThreeViewerAdapter implements ViewerAdapter {
   private selection = new Set<string>();
   private visibility: VisibilityState = { hidden: new Set(), isolated: new Set() };
   private highlights = new Map<string, THREE.Color>();
+  private readonly selectionColor = new THREE.Color(SELECTION_COLOR);
   private hovered: string | null = null;
   private xray = false;
   private clipPlanes: THREE.Plane[] = [];
@@ -389,6 +390,12 @@ export class ThreeViewerAdapter implements ViewerAdapter {
     return okVoid;
   }
 
+  setSelectionColor(color: string): AdapterResult {
+    this.selectionColor.set(color);
+    this.refreshAll();
+    return okVoid;
+  }
+
   setTheme(theme: 'light' | 'dark'): void {
     this.theme = theme;
     this.applyTheme();
@@ -415,8 +422,8 @@ export class ThreeViewerAdapter implements ViewerAdapter {
       const selected = this.selection.has(id);
       e.mesh.visible = isVisible(id, this.visibility);
       const hl = this.highlights.get(id);
-      m.color.copy(selected ? SELECT_COLOR : (hl ?? e.baseColor));
-      m.emissive.copy(selected ? SELECT_COLOR : this.hovered === id ? HOVER_EMISSIVE : new THREE.Color(0));
+      m.color.copy(selected ? this.selectionColor : (hl ?? e.baseColor));
+      m.emissive.copy(selected ? this.selectionColor : this.hovered === id ? HOVER_EMISSIVE : new THREE.Color(0));
       m.emissiveIntensity = selected ? 0.35 : 1;
       const ghost = this.xray && !selected && !hl;
       const opacity = ghost ? Math.min(0.12, e.baseOpacity) : e.baseOpacity;

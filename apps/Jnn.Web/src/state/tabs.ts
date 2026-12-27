@@ -18,7 +18,7 @@ export const OWN = [
 ] as const satisfies readonly (keyof AppState)[];
 
 export const SHARED = [
-  'model', 'models', 'byId', 'trees', 'treeMode', 'expanded', 'search', 'selection', 'sections', 'categoryColors', 'theme', 'explorerOpen',
+  'model', 'models', 'byId', 'trees', 'treeMode', 'expanded', 'search', 'selection', 'sections', 'categoryColors', 'selectionColor', 'theme', 'explorerOpen',
   'propertiesOpen', 'rightTab', 'navigation', 'settingsOpen', 'mobilePane', 'notices', 'measureSettings', 'viewRanges', 'savedViews',
   'viewFolders', 'currentView',
 ] as const satisfies readonly (keyof AppState)[];

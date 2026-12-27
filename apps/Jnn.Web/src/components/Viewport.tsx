@@ -294,6 +294,7 @@ export const Viewport = memo(function Viewport({
     const timer = setTimeout(() => report(viewer.setElementColors?.(elementColors(state.model.elements, state.categoryColors))), 60);
     return () => clearTimeout(timer);
   }, [viewer, state.colorFilter, state.categoryColors, state.model]);
+  useEffect(() => report(viewer?.setSelectionColor?.(state.selectionColor)), [viewer, state.selectionColor]);
   useEffect(() => report(viewer?.setGridVisible?.(state.gridVisible)), [viewer, state.gridVisible]);
   useEffect(() => report(viewer?.setProjection(state.projection)), [viewer, state.projection]);
   // After the section effect: the plan is framed to what the section leaves visible.

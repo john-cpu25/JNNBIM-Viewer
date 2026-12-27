@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Compass, Database, HardDrive, RotateCcw, Trash2, X } from 'lucide-react';
+import { Compass, Database, HardDrive, Palette, RotateCcw, Trash2, X } from 'lucide-react';
 import { clearIfcCache, getIfcCacheStats, isIndexedDBAvailable, type CacheStats } from '../lib/ifcCache';
 import { formatBytes } from '../lib/format';
+import { SELECTION_SWATCHES } from '../lib/selectionColor';
+import { cn } from '../lib/cn';
 import { useApp } from '../state/AppContext';
 import { useTranslation } from '../i18n';
 
@@ -36,6 +38,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   }, [open]);
 
   if (!open) return null;
+
+  const setSelectionColor = (color: string) => dispatch({ type: 'setSelectionColor', color });
+  const ownColor = SELECTION_SWATCHES.every((s) => s.color !== state.selectionColor);
+  const swatch = (on: boolean) =>
+    cn('h-6 w-6 shrink-0 rounded-full border border-black/15', on && 'ring-2 ring-ink ring-offset-2 ring-offset-surface-2');
 
   const handleClearCache = async () => {
     try {
@@ -95,6 +102,45 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 <option value="en">{t('settings.langEn')}</option>
               </select>
             </div>
+          </div>
+
+          {/* Selection colour */}
+          <div className="rounded-lg border border-line bg-surface-2 p-3" data-testid="selection-color-section">
+            <div className="flex items-center gap-2 font-medium text-ink">
+              <Palette size={15} className="text-accent" />
+              <span id="selection-color-title">{t('settings.selectionColor')}</span>
+            </div>
+            <div role="group" aria-labelledby="selection-color-title" className="mt-3 flex flex-wrap items-center gap-2.5">
+              {SELECTION_SWATCHES.map(({ color, name }) => (
+                <button
+                  key={color}
+                  type="button"
+                  title={t(name)}
+                  aria-label={t(name)}
+                  aria-pressed={state.selectionColor === color}
+                  onClick={() => setSelectionColor(color)}
+                  className={swatch(state.selectionColor === color)}
+                  style={{ background: color }}
+                  data-testid={`selection-color-${color.slice(1)}`}
+                />
+              ))}
+              <label className="ml-1 flex cursor-pointer items-center gap-2 rounded text-[11.5px] text-ink focus-within:ring-2 focus-within:ring-accent">
+                <span
+                  className={cn('relative', swatch(ownColor))}
+                  style={{ background: ownColor ? state.selectionColor : 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)' }}
+                >
+                  <input
+                    type="color"
+                    value={state.selectionColor}
+                    onChange={(e) => setSelectionColor(e.target.value)}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    data-testid="selection-color-other"
+                  />
+                </span>
+                {t('settings.selectionColorOther')}
+              </label>
+            </div>
+            <p className="mt-2.5 text-[11px] leading-relaxed text-muted">{t('settings.selectionColorHint')}</p>
           </div>
 
           {/* Navigation Section */}
