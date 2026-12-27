@@ -5,6 +5,14 @@ test('phone layout: bottom navigation drives panels', async ({ page }) => {
   await openViewer(page);
   const nav = page.getByRole('navigation', { name: 'Panels' });
   await expect(nav).toBeVisible();
+
+  // The name of the file has a place of its own between the logo and the buttons.
+  const [logo, name, open] = await Promise.all(
+    [page.locator('header').getByText('JNN', { exact: true }), page.getByTestId('model-name'), page.getByTestId('open-ifc-btn')].map(async (l) => (await l.boundingBox())!),
+  );
+  expect(name!.x).toBeGreaterThanOrEqual(logo!.x + logo!.width);
+  expect(name!.width).toBeGreaterThan(30);
+  expect(name!.x + name!.width).toBeLessThanOrEqual(open!.x);
   await expect(page.getByTestId('explorer-panel')).toHaveCount(0);
 
   // Tap an element in 3D, then open Properties.

@@ -47,7 +47,7 @@ export function SavedViewsPanel() {
       viewer.setCamera(v.camera, true);
       viewer.setSection(v.section);
       if (v.visibility.isolated.length > 0) {
-        viewer.isolate(v.visibility.isolated);
+        viewer.isolate(v.visibility.isolated, v.visibility.ghostOthers);
       } else if (v.visibility.hidden.length > 0) {
         viewer.setHidden(v.visibility.hidden);
       } else {

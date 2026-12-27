@@ -18,6 +18,7 @@ const TEXT = {
     depth: 'vùng nhìn',
     turned: 'theo trục nhà, xoay',
     isolated: 'cấu kiện được cô lập',
+    ghosted: 'phần còn lại hiện mờ',
     hidden: 'cấu kiện bị ẩn',
     visibility: 'Ẩn / hiện',
     note: 'Ghi chú',
@@ -36,6 +37,7 @@ const TEXT = {
     depth: 'view depth',
     turned: 'along the building, turned',
     isolated: 'elements isolated',
+    ghosted: 'the rest see-through',
     hidden: 'elements hidden',
     visibility: 'Visibility',
     note: 'Note',
@@ -64,7 +66,7 @@ export function exportSavedViewsReport(views: readonly SavedView[], modelName: s
       [t.camera, `${point(v.camera.position)} m`],
     ];
     if (v.section) rows.push([t.section, describeSection(v.section, t)]);
-    if (v.visibility.isolated.length) rows.push([t.visibility, `${v.visibility.isolated.length} ${t.isolated}`]);
+    if (v.visibility.isolated.length) rows.push([t.visibility, `${v.visibility.isolated.length} ${t.isolated}${v.visibility.ghostOthers ? `, ${t.ghosted}` : ''}`]);
     else if (v.visibility.hidden.length) rows.push([t.visibility, `${v.visibility.hidden.length} ${t.hidden}`]);
     if (v.xray) rows.push(['X-ray', '✓']);
     const image = v.thumbnail.startsWith('data:image/')

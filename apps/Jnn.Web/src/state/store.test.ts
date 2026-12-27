@@ -164,6 +164,25 @@ describe('defaultPlane', () => {
   });
 });
 
+describe('looking at one storey', () => {
+  it('hides the others or leaves them see-through, never the storey itself', () => {
+    const storeyId = model.storeys[0]!.id;
+    let s = reducer(init(), { type: 'selectStorey', storeyId, ghostOthers: true });
+    const ids = [...s.visibility.isolated];
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.length).toBeLessThan(model.elements.length);
+    expect(s.visibility.ghostOthers).toBe(true);
+    expect(s.xray).toBe(false);
+    s = reducer(s, { type: 'ghostOthers', on: false });
+    expect([...s.visibility.isolated]).toEqual(ids);
+    expect(s.visibility.ghostOthers).toBe(false);
+    s = reducer(reducer(s, { type: 'ghostOthers', on: true }), { type: 'selectStorey', storeyId: null });
+    expect(s.visibility.isolated.size).toBe(0);
+    expect(s.visibility.ghostOthers).toBeFalsy();
+    expect(reducer(s, { type: 'selectStorey', storeyId }).visibility.ghostOthers).toBeFalsy();
+  });
+});
+
 describe('folders for saved views and sections', () => {
   const view = (id: string, folder?: string) => ({
     id, folder, name: id, camera: { position: [0, 0, 1] as Vec3, target: [0, 0, 0] as Vec3, projection: 'perspective' as const },

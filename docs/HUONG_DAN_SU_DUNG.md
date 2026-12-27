@@ -325,7 +325,7 @@ Diện tích và thể tích luôn tính bằng m² và m³, từ hình khối t
 - Menu thả xuống **"Tầng"** (icon `Layers`) trên thanh công cụ Toolbar:
   - Liệt kê toàn bộ các tầng của công trình kèm cao độ chuẩn (`+0.00m`, `+3.60m`...).
   - **Chọn tầng:** Lập tức cô lập (`isolate`) các cấu kiện thuộc tầng đó để kiểm tra chuyên sâu.
-  - **Hiện mờ các tầng khác (Ghost):** Bật chế độ X-ray trong suốt cho phần còn lại của tòa nhà thay vì ẩn hoàn toàn.
+  - **Hiện mờ các tầng khác:** Tầng được chọn hiện rõ, phần còn lại của tòa nhà mờ đi thay vì ẩn hẳn. Bấm chuột đi xuyên qua phần mờ, chỉ chọn cấu kiện của tầng đó. Đánh dấu trước hay sau khi chọn tầng đều được.
   - **Cắt hộp theo tầng (Section Box):** Tự động tạo Section Box ôm sát không gian tầng đã chọn.
   - Chọn **"Tất cả tầng"** để khôi phục toàn bộ tòa nhà về trạng thái ban đầu.
 

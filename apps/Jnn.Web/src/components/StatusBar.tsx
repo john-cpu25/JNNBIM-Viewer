@@ -28,7 +28,7 @@ export function StatusBar() {
       <span data-testid="status-selected">
         Selected <b className="font-medium text-ink">{state.selection.length}</b>
       </span>
-      {state.visibility.isolated.size > 0 && <span className="text-accent-ink">Isolated</span>}
+      {state.visibility.isolated.size > 0 && <span className="text-accent-ink">{state.visibility.ghostOthers ? 'Others ghosted' : 'Isolated'}</span>}
       {sectionText && <span className="text-accent-ink">{sectionText}</span>}
       {state.xray && <span className="text-accent-ink">X-ray</span>}
       <span className="ml-auto hidden lg:inline">Units: {state.model.units} · Z-up</span>

@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { JnnElement, JnnModel } from '../domain/model';
 import { boundsOf, center as boundsCenter, elementBounds, isEmpty, size as boundsSize } from '../domain/bounds';
-import { isVisible, type VisibilityState } from '../domain/visibility';
+import { isGhosted, isVisible, type VisibilityState } from '../domain/visibility';
 import { categoryStyle } from './categoryStyle';
 import { SELECTION_COLOR } from '../lib/selectionColor';
 import {
@@ -349,13 +349,13 @@ export class ThreeViewerAdapter implements ViewerAdapter {
   }
 
   setHidden(ids: readonly string[]): AdapterResult {
-    this.visibility = { hidden: new Set(ids), isolated: this.visibility.isolated };
+    this.visibility = { ...this.visibility, hidden: new Set(ids) };
     this.refreshAll();
     return okVoid;
   }
 
-  isolate(ids: readonly string[]): AdapterResult {
-    this.visibility = { hidden: this.visibility.hidden, isolated: new Set(ids) };
+  isolate(ids: readonly string[], ghostOthers = false): AdapterResult {
+    this.visibility = { hidden: this.visibility.hidden, isolated: new Set(ids), ghostOthers };
     this.refreshAll();
     return okVoid;
   }
@@ -424,7 +424,7 @@ export class ThreeViewerAdapter implements ViewerAdapter {
       m.color.copy(selected ? this.selectionColor : (hl ?? e.baseColor));
       m.emissive.copy(selected ? this.selectionColor : this.hovered === id ? HOVER_EMISSIVE : new THREE.Color(0));
       m.emissiveIntensity = selected ? 0.35 : 1;
-      const ghost = this.xray && !selected && !hl;
+      const ghost = (this.xray || isGhosted(id, this.visibility)) && !selected && !hl;
       const opacity = ghost ? Math.min(0.12, e.baseOpacity) : e.baseOpacity;
       m.opacity = opacity;
       m.transparent = opacity < 1;
@@ -745,7 +745,10 @@ export class ThreeViewerAdapter implements ViewerAdapter {
     if (!r.width || !r.height) return null;
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const candidates = this.pickables.filter((m) => m.visible && !(this.xray && !this.selection.has(m.userData.elementId)));
+    const candidates = this.pickables.filter((m) => {
+      const id = m.userData.elementId;
+      return m.visible && (this.selection.has(id) || !(this.xray || isGhosted(id, this.visibility)));
+    });
     const hits = this.raycaster.intersectObjects(candidates, false);
     for (const h of hits) {
       if (this.clipPlanes.some((p) => p.distanceToPoint(h.point) < -1e-6)) continue;

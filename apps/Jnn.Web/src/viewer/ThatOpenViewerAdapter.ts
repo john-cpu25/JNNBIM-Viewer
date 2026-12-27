@@ -21,7 +21,7 @@ import { IDENTITY_TRANSFORM, type JnnElement, type JnnModel, type PropertySet } 
 import { center as boundsCenter, size as boundsSize, union as unionBounds } from '../domain/bounds';
 import { tightTurnedBounds, turnedBox } from './turnedBounds';
 import { ItemColors } from './itemColors';
-import { isVisible, type VisibilityState } from '../domain/visibility';
+import { isGhosted, isSolid, isVisible, type VisibilityState } from '../domain/visibility';
 import {
   mapIfcToJnnModel,
   parseItemPropertiesAndQuantities,
@@ -270,6 +270,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private selectionColor: string = SELECTION_COLOR;
   private readonly itemColors = new ItemColors();
   private xray = false;
+  /** Something is drawn see-through. */
+  private ghosting = false;
   private highlighter: OBCF.Highlighter | null = null;
   private pointerDown: { x: number; y: number } | null = null;
   private lastHoverAt = 0;
@@ -471,7 +473,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private async refreshIsolatedBounds(): Promise<void> {
     const req = ++this.isolatedBoundsReq;
     this.isolatedBounds = null;
-    if (this.visibility.isolated.size === 0) return;
+    if (this.visibility.isolated.size === 0 || this.visibility.ghostOthers) return;
     const box = await this.mergedBoxOf([...this.visibility.isolated]);
     if (req === this.isolatedBoundsReq && !this.disposed) this.isolatedBounds = box;
   }
@@ -889,7 +891,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
             if (res && res.localIds && Array.isArray(res.localIds)) {
               for (const localId of res.localIds) {
                 const elementId = `${entry.jnnModel.modelId}:${localId}`;
-                if (!isVisible(elementId, this.visibility)) continue;
+                if (!isSolid(elementId, this.visibility)) continue;
                 allSelectedIds.push(elementId);
               }
             }
@@ -1191,7 +1193,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
                 {
                   id,
                   model,
-                  shown: (localId: number) => isVisible(`${id}:${localId}`, this.visibility),
+                  shown: (localId: number) => isSolid(`${id}:${localId}`, this.visibility),
                   selected: (localId: number) => this.selection.has(`${id}:${localId}`),
                   color: (localId: number) => this.elementColors.get(id)?.get(localId),
                 },
@@ -1394,9 +1396,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     if (this.visibility.hidden.size > 0 || this.visibility.isolated.size > 0) {
       this.applyVisibility();
     }
-    if (this.xray) {
-      this.applyXray();
-    }
+    this.applyGhosts();
   }
 
   getCombinedThreeBounds(): THREE.Box3 | null {
@@ -1824,7 +1824,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.updateCombinedBoundsAndFit(fitCamera);
     if (this.selection.size > 0) this.select([...this.selection]);
     if (this.visibility.hidden.size > 0 || this.visibility.isolated.size > 0) this.applyVisibility();
-    if (this.xray) this.applyXray();
+    this.applyGhosts();
     if (this.elementColors.size > 0) void this.repaint(true);
     this.cuts?.modelsChanged();
     // They may reach further than the ones before: other sides of the section cut now.
@@ -2493,9 +2493,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         this.highlighter.highlightByID('select', modelIdMap, true, false).catch((err) => console.warn('highlightByID failed:', err));
       }
     }
-    if (this.xray) {
-      this.applyXray();
-    }
+    this.applyGhosts();
     this.refreshSelectionCenter();
     return okVoid;
   }
@@ -2646,17 +2644,18 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   }
 
   setHidden(ids: readonly string[]): AdapterResult {
-    this.visibility = { hidden: new Set(ids), isolated: this.visibility.isolated };
+    this.visibility = { ...this.visibility, hidden: new Set(ids) };
     this.applyVisibility();
     this.cuts?.modelsChanged();
     this.refreshSelectionCenter();
     return okVoid;
   }
 
-  isolate(ids: readonly string[]): AdapterResult {
-    this.visibility = { hidden: this.visibility.hidden, isolated: new Set(ids) };
+  isolate(ids: readonly string[], ghostOthers = false): AdapterResult {
+    this.visibility = { hidden: this.visibility.hidden, isolated: new Set(ids), ghostOthers };
     void this.refreshIsolatedBounds();
     this.applyVisibility();
+    this.applyGhosts();
     this.cuts?.modelsChanged();
     this.refreshSelectionCenter();
     return okVoid;
@@ -3112,7 +3111,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   setXray(enabled: boolean): AdapterResult {
     this.xray = enabled;
-    this.applyXray();
+    this.applyGhosts();
     return okVoid;
   }
 
@@ -3318,7 +3317,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     for (const entry of this.modelsMap.values()) {
       totalElements += entry.jnnModel.elements.length;
     }
-    const isIsolated = this.visibility.isolated.size > 0;
+    const isIsolated = this.visibility.isolated.size > 0 && !this.visibility.ghostOthers;
     let visibleCount = totalElements;
     if (isIsolated) {
       let count = 0;
@@ -3386,7 +3385,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private applyVisibility(): void {
     if (!this.fragments) return;
 
-    const isIsolated = this.visibility.isolated.size > 0;
+    const isIsolated = this.visibility.isolated.size > 0 && !this.visibility.ghostOthers;
     const isHidden = this.visibility.hidden.size > 0;
 
     for (const [modelId, entry] of this.modelsMap) {
@@ -3432,24 +3431,34 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.fragments.core.update(true);
   }
 
-  private applyXray(): void {
-    for (const [modelId, entry] of this.modelsMap) {
-      if (this.xray) {
-        const selectedLocalIds: number[] = [];
-        for (const id of this.selection) {
-          const { targetModelId, localId } = this.parseElementId(id);
-          if (targetModelId === modelId && localId !== -1) {
-            selectedLocalIds.push(localId);
-          }
-        }
-        entry.model.setGhostItems(selectedLocalIds, true).catch(() => {});
-      } else {
-        entry.model.clearGhost();
+  /** X-ray: all but the selection is see-through. Otherwise what is outside the storey being looked at. */
+  private applyGhosts(): void {
+    const others = this.visibility.ghostOthers === true && this.visibility.isolated.size > 0;
+    const on = this.xray || others;
+    if (!on && !this.ghosting) return;
+    this.ghosting = on;
+    const solid = new Map<string, number[]>();
+    for (const id of new Set(this.xray ? this.selection : [...this.visibility.isolated, ...this.selection])) {
+      const { targetModelId, localId } = this.parseElementId(id);
+      if (localId === -1) continue;
+      const ids = solid.get(targetModelId);
+      if (ids) ids.push(localId);
+      else solid.set(targetModelId, [localId]);
+    }
+    for (const [modelId, { model }] of this.modelsMap) {
+      if (!on) {
+        model.clearGhost();
+        continue;
       }
+      model
+        .setGhostItems(solid.get(modelId) ?? [], true)
+        // Switched off before the engine was done.
+        .then(() => {
+          if (!this.ghosting) model.clearGhost();
+        })
+        .catch(() => {});
     }
-    if (this.fragments) {
-      this.fragments.core.update(true);
-    }
+    this.fragments?.core.update(true);
   }
 
   private async refreshSelectionCenter(): Promise<void> {
@@ -3533,6 +3542,7 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
       const elementId = `${matchedEntry.jnnModel.modelId}:${hit.localId}`;
       if (!isVisible(elementId, this.visibility)) return null;
+      if (isGhosted(elementId, this.visibility) && !this.selection.has(elementId)) return this.pickPastGhosts(clientX, clientY);
 
       const point = hit.point ? toModel(hit.point) : ([0, 0, 0] as Vec3);
       let normal: Vec3 | undefined = undefined;
@@ -3550,6 +3560,28 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       console.warn('pickAt failed:', err);
       return null;
     }
+  }
+
+  /** What is under the cursor behind elements that are only drawn see-through. */
+  private async pickPastGhosts(clientX: number, clientY: number): Promise<PickResult | null> {
+    if (!this.world?.renderer) return null;
+    const dom = this.world.renderer.three.domElement;
+    const camera = this.world.camera.three;
+    const sight = camera.getWorldDirection(new THREE.Vector3());
+    const data = { camera, mouse: new THREE.Vector2(clientX, clientY), dom };
+    let first: { depth: number; pick: PickResult } | null = null;
+    for (const { model, jnnModel } of this.modelsMap.values()) {
+      if (!model.object.visible) continue;
+      for (const hit of (await model.raycastAll(data)) ?? []) {
+        const elementId = `${jnnModel.modelId}:${hit.localId}`;
+        const depth = hit.point.clone().sub(camera.position).dot(sight);
+        if (first && depth >= first.depth) continue;
+        if (!isSolid(elementId, this.visibility) && !this.selection.has(elementId)) continue;
+        if (this.clipPlanes.some((p) => p.distanceToPoint(hit.point) < -1e-6)) continue;
+        first = { depth, pick: { elementId, point: toModel(hit.point), normal: hit.normal && toModel(hit.normal.clone().normalize()) } };
+      }
+    }
+    return first?.pick ?? null;
   }
 
   private onPointerDown = (ev: PointerEvent) => {

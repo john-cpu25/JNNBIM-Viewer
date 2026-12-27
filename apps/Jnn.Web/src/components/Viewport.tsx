@@ -254,7 +254,7 @@ export const Viewport = memo(function Viewport({
   useEffect(() => {
     if (!viewer) return;
     report(viewer.setHidden([...state.visibility.hidden]));
-    report(viewer.isolate([...state.visibility.isolated]));
+    report(viewer.isolate([...state.visibility.isolated], state.visibility.ghostOthers));
   }, [viewer, state.visibility]);
   useEffect(() => report(viewer?.setSection(state.section)), [viewer, state.section]);
   const inPlan = state.plan !== null;

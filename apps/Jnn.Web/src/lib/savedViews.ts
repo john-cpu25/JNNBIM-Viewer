@@ -8,6 +8,8 @@ export interface SavedView {
   visibility: {
     hidden: string[];
     isolated: string[];
+    /** The others are see-through rather than gone. */
+    ghostOthers?: boolean;
   };
   xray: boolean;
   thumbnail: string;

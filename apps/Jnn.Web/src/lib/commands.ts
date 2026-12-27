@@ -4,7 +4,7 @@ import { DEFAULT_CUT_HEIGHT, defaultPlane, defaultStorey, openedSection } from '
 import { storeyZ } from '../domain/model';
 import { planBox } from '../viewer/sectionMath';
 import { boundsOf, isEmpty, pad } from '../domain/bounds';
-import { isVisible } from '../domain/visibility';
+import { isSolid } from '../domain/visibility';
 import type { Bounds, ViewerAdapter, ViewerCapability } from '../viewer/ViewerAdapter';
 import { turnedBy } from '../viewer/turnedBounds';
 import { currentLocale, translate } from '../i18n';
@@ -245,7 +245,7 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
       const visibleIds: string[] = [];
       const section = s.section;
       for (const el of s.model.elements) {
-        if (!isVisible(el.id, s.visibility)) continue;
+        if (!isSolid(el.id, s.visibility)) continue;
         if (section) {
           const elBounds = boundsOf([el]);
           if (!isEmpty(elBounds)) {

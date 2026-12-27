@@ -109,6 +109,42 @@ describe('ThatOpenViewerAdapter unit & performance', () => {
     adapter.dispose();
   });
 
+  it('draws what is outside a storey see-through instead of hiding it', async () => {
+    const adapter = new ThatOpenViewerAdapter();
+    const model = createMockJnnModel(10);
+    const [setVisible, setGhostItems, clearGhost] = [vi.fn(async () => {}), vi.fn(async () => {}), vi.fn()];
+    (adapter as any).modelsMap.set(model.modelId, {
+      model: { modelId: model.modelId, object: { visible: true }, box: null, setVisible, setGhostItems, clearGhost, dispose: () => {} },
+      jnnModel: model,
+    });
+    (adapter as any).fragments = { core: { update: vi.fn() } };
+    const id = (n: number) => `test-model.ifc:${n}`;
+
+    adapter.isolate([id(1), id(2)], true);
+    // All but these two.
+    expect(setGhostItems).toHaveBeenLastCalledWith([1, 2], true);
+    expect(setVisible).not.toHaveBeenCalledWith(undefined, false);
+    expect(adapter.debugState().visibleCount).toBe(10);
+    // A selected element is clear wherever it is.
+    adapter.select([id(7)]);
+    expect(setGhostItems).toHaveBeenLastCalledWith([1, 2, 7], true);
+    // X-ray leaves the selection only, and the storey is back without it.
+    adapter.setXray(true);
+    expect(setGhostItems).toHaveBeenLastCalledWith([7], true);
+    adapter.setXray(false);
+    expect(setGhostItems).toHaveBeenLastCalledWith([1, 2, 7], true);
+    expect(clearGhost).not.toHaveBeenCalled();
+
+    adapter.isolate([]);
+    expect(clearGhost).toHaveBeenCalled();
+    const times = setGhostItems.mock.calls.length;
+    adapter.select([id(3)]);
+    expect(setGhostItems).toHaveBeenCalledTimes(times);
+
+    (adapter as any).fragments = null;
+    adapter.dispose();
+  });
+
   it('performance: isolates 1,000 elements in < 15ms without UI freeze', () => {
     const adapter = new ThatOpenViewerAdapter();
     const model = createMockJnnModel(2000);

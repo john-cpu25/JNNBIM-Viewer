@@ -238,6 +238,8 @@ export type Action =
   /** What is in it goes to the folder above. */
   | { type: 'deleteViewFolder'; path: string }
   | { type: 'fileSavedView'; item: FiledId; folder: string }
+  /** What is not isolated: see-through, or gone. */
+  | { type: 'ghostOthers'; on: boolean }
   | { type: 'selectStorey'; storeyId: string | null; ghostOthers?: boolean; applySection?: boolean; section?: SectionSpec }
   | { type: 'setWalkMode'; enabled: boolean }
   | { type: 'toggleWalkMode' }
@@ -911,11 +913,14 @@ export function reducer(state: AppState, action: Action): AppState {
         visibility: {
           hidden: new Set(action.view.visibility.hidden),
           isolated: new Set(action.view.visibility.isolated),
+          ...(action.view.visibility.ghostOthers === true && { ghostOthers: true }),
         },
         xray: action.view.xray,
         projection: action.view.camera.projection,
       };
     }
+    case 'ghostOthers':
+      return { ...state, visibility: { ...state.visibility, ghostOthers: action.on } };
     case 'selectStorey': {
       if (!action.storeyId) {
         return {
@@ -928,7 +933,6 @@ export function reducer(state: AppState, action: Action): AppState {
       }
       const s = state.model.storeys.find((st) => st.id === action.storeyId);
       const ids = elementsOfStorey(state.model.elements, s ?? { id: action.storeyId, name: '' }).map((e) => e.id);
-      const nextVis = isolate(ids);
       let nextSection = action.section ?? state.section;
       if (action.applySection && s && !action.section) {
         const idx = state.model.storeys.findIndex((st) => st.id === action.storeyId);
@@ -943,8 +947,8 @@ export function reducer(state: AppState, action: Action): AppState {
         plan: null,
         sectionView: null,
         selectedStoreyId: action.storeyId,
-        visibility: nextVis,
-        xray: Boolean(action.ghostOthers),
+        visibility: isolate(ids, action.ghostOthers),
+        xray: false,
         section: nextSection,
       };
     }

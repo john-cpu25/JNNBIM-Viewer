@@ -31,6 +31,7 @@ export async function captureSavedView(state: AppState, viewer: ViewerAdapter | 
     visibility: {
       hidden: [...state.visibility.hidden],
       isolated: [...state.visibility.isolated],
+      ...(state.visibility.ghostOthers && { ghostOthers: true }),
     },
     xray: state.xray,
     thumbnail,

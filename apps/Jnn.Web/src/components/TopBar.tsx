@@ -64,16 +64,16 @@ export function TopBar({ layout }: { layout: Layout }) {
           onClick={() => dispatch({ type: 'togglePanel', panel: 'explorer' })}
         />
       )}
-      <div className="flex items-center gap-2 pr-1">
+      <div className="flex shrink-0 items-center gap-2 pr-1">
         <Logo />
-        <span className="text-[13px] font-semibold tracking-tight">JNN</span>
+        <span className="text-[13px] font-semibold tracking-tight max-[359px]:hidden">JNN</span>
       </div>
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-muted">
         <span className="hidden truncate md:inline">{m.projectName}</span>
         <span className="hidden text-faint md:inline">/</span>
-        <span className="truncate font-medium text-ink">{m.name}</span>
+        <span className="truncate font-medium text-ink" title={m.name} data-testid="model-name">{m.name}</span>
         {state.models.length > 1 && (
-          <span className="rounded bg-accent/20 px-1.5 font-mono text-[10.5px] font-medium text-accent-ink" data-testid="models-count-badge">
+          <span className="hidden shrink-0 rounded bg-accent/20 px-1.5 font-mono text-[10.5px] font-medium text-accent-ink sm:inline" data-testid="models-count-badge">
             {state.models.length} models
           </span>
         )}
@@ -81,14 +81,14 @@ export function TopBar({ layout }: { layout: Layout }) {
           <span className="hidden rounded border border-line px-1.5 font-mono text-[10.5px] sm:inline">{m.modelRevisionId}</span>
         )}
         <span
-          className="rounded bg-accent-soft px-1.5 font-mono text-[10.5px] font-medium text-accent-ink"
+          className="hidden rounded bg-accent-soft px-1.5 font-mono text-[10.5px] font-medium text-accent-ink sm:inline"
           title={m.sourceFormat === 'SAMPLE' ? 'Procedural sample data — not loaded from a model file' : 'Industry Foundation Classes (IFC)'}
         >
           {m.sourceFormat}
         </span>
       </nav>
 
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <input
           ref={fileInputRef}
           type="file"

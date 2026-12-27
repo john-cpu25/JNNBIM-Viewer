@@ -445,6 +445,61 @@ test.describe('Mốc 5: Group J - Saved Views (J2) on ThatOpen', () => {
     expect(vis.isolatedCount).toBe(0);
   });
 
+  test('J6b: a storey with the others see-through, from a menu that is all in sight', async ({ page }) => {
+    await openThatOpenArch(page);
+    await frameHouse(page);
+    const levelsBtn = page.getByTestId('levels-dropdown-btn');
+    const menu = page.getByTestId('levels-dropdown-menu');
+    await levelsBtn.click();
+    // No panel covers its right side, and nothing cuts it off.
+    const uncovered = await menu.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [0.02, 0.5, 0.98].every((y) => [0.02, 0.98].every((x) => el.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y))));
+    });
+    expect(uncovered).toBe(true);
+    await levelsBtn.click();
+    await expect(menu).toHaveCount(0);
+
+    await levelsBtn.click();
+    await page.getByTestId('levels-ghost-checkbox').check();
+    await page.getByTestId('level-item').first().click();
+    await expect(menu).toHaveCount(0);
+    const look = () =>
+      page.evaluate(() => {
+        const { viewer, getState } = (window as any).__jnn;
+        const s = getState();
+        return { all: s.model.elements.length, storey: s.visibility.isolated.size, seen: viewer.debugState().visibleCount, seeThrough: viewer.ghosting, xray: s.xray };
+      });
+    let now = await look();
+    expect(now.storey).toBeLessThan(now.all);
+    expect(now).toMatchObject({ seen: now.all, seeThrough: true, xray: false });
+
+    // The roof is outside the storey: clicks go past it.
+    const picked = await page.evaluate(async () => {
+      const { viewer, getState } = (window as any).__jnn;
+      const r = document.querySelector('[data-testid=viewer-host]')!.getBoundingClientRect();
+      const hits: boolean[] = [];
+      for (let i = 1; i < 10; i++)
+        for (let j = 1; j < 10; j++) {
+          const hit = await viewer.pickAt(r.left + (r.width * i) / 10, r.top + (r.height * j) / 10);
+          if (hit) hits.push(getState().visibility.isolated.has(hit.elementId));
+        }
+      return hits;
+    });
+    expect(picked.length).toBeGreaterThan(0);
+    expect(picked).not.toContain(false);
+
+    // Without it the others are gone, and all of it is back with "all storeys".
+    await levelsBtn.click();
+    await expect(page.getByTestId('levels-ghost-checkbox')).toBeChecked();
+    await page.getByTestId('levels-ghost-checkbox').uncheck();
+    now = await look();
+    expect(now).toMatchObject({ seen: now.storey, seeThrough: false });
+    await page.getByTestId('level-item-all').click();
+    now = await look();
+    expect(now).toMatchObject({ seen: now.all, storey: 0, seeThrough: false });
+  });
+
   test('J1: First-person walk mode moves with WASD, exits with Esc, Shift+drag still orbits', async ({ page }) => {
     await openThatOpenArch(page);
 

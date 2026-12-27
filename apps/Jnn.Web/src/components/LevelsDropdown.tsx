@@ -1,76 +1,61 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ChevronDown, Check, Layers } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { useTranslation } from '../i18n';
 import { boundsOfModel } from '../lib/commands';
 import { boxForStorey } from '../viewer/sectionMath';
 import { turnedBy } from '../viewer/turnedBounds';
-import { elementsOfStorey, storeyZ, type Storey } from '../domain/model';
+import { storeyZ, type Storey } from '../domain/model';
 import type { SectionSpec } from '../viewer/ViewerAdapter';
 import { cn } from '../lib/cn';
+import { Popup } from './PopupMenu';
 
 export function LevelsDropdown() {
   const { state, dispatch, viewer } = useApp();
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [ghostOthers, setGhostOthers] = useState(false);
+  /** Where the menu opens: above the button. */
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const open = at !== null;
+  const close = useCallback(() => setAt(null), []);
+  const [ghostNext, setGhostNext] = useState(false);
   const [applySection, setApplySection] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   const storeys = state.model.storeys;
   const activeStorey = storeys.find((s) => s.id === state.selectedStoreyId);
-
-  // Close when clicking outside
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
+  /** Of the storey being looked at, or of the one chosen next. */
+  const ghostOthers = activeStorey ? state.visibility.ghostOthers === true : ghostNext;
 
   if (storeys.length === 0) return null;
 
   const handleSelectAll = () => {
-    if (viewer) {
-      viewer.isolate([]);
-      viewer.setHidden([]);
-      viewer.setXray(false);
-      if (applySection) {
-        viewer.setSection(null);
-      }
-    }
     dispatch({ type: 'selectStorey', storeyId: null, applySection });
-    setOpen(false);
+    close();
   };
 
   const handleSelectStorey = (s: Storey) => {
-    const ids = elementsOfStorey(state.model.elements, s).map((e) => e.id);
-
     let section: SectionSpec | undefined;
-    if (viewer) {
-      viewer.isolate(ids);
-      viewer.setXray(ghostOthers);
-      if (applySection) {
-        const b = boundsOfModel(state, viewer);
-        const idx = [...storeys].sort((x, y) => storeyZ(x) - storeyZ(y)).findIndex((st) => st.id === s.id);
-        section = { kind: 'box', ...boxForStorey(storeys, idx, b, b), ...turnedBy(state.model.projectRotation) };
-        viewer.setSection(section);
-      }
+    if (viewer && applySection) {
+      const b = boundsOfModel(state, viewer);
+      const idx = [...storeys].sort((x, y) => storeyZ(x) - storeyZ(y)).findIndex((st) => st.id === s.id);
+      section = { kind: 'box', ...boxForStorey(storeys, idx, b, b), ...turnedBy(state.model.projectRotation) };
     }
     dispatch({ type: 'selectStorey', storeyId: s.id, ghostOthers, applySection, section });
-    setOpen(false);
+    close();
   };
 
   return (
-    <div className="relative inline-block" ref={dropdownRef}>
+    <>
       <button
+        ref={buttonRef}
         type="button"
         data-testid="levels-dropdown-btn"
-        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        onClick={() => {
+          if (open) return close();
+          const r = buttonRef.current!.getBoundingClientRect();
+          setAt({ x: r.left, y: r.top - 6 });
+        }}
         className={cn(
           'flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
           activeStorey
@@ -85,11 +70,8 @@ export function LevelsDropdown() {
         <ChevronDown size={13} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
 
-      {open && (
-        <div
-          data-testid="levels-dropdown-menu"
-          className="absolute bottom-full left-0 mb-1.5 w-52 rounded-lg border border-line bg-surface p-1 shadow-float backdrop-blur z-50 pointer-events-auto"
-        >
+      {at && (
+        <Popup at={at} above anchor={buttonRef} onClose={close} testId="levels-dropdown-menu" className="w-52">
           <div className="px-2 py-1 text-[11px] font-semibold text-muted tracking-wide">
             {t('toolbar.levels')}
           </div>
@@ -142,11 +124,8 @@ export function LevelsDropdown() {
                 data-testid="levels-ghost-checkbox"
                 checked={ghostOthers}
                 onChange={(e) => {
-                  setGhostOthers(e.target.checked);
-                  if (activeStorey && viewer) {
-                    viewer.setXray(e.target.checked);
-                    dispatch({ type: 'setXray', enabled: e.target.checked });
-                  }
+                  setGhostNext(e.target.checked);
+                  if (activeStorey) dispatch({ type: 'ghostOthers', on: e.target.checked });
                 }}
                 className="rounded border-line"
               />
@@ -164,8 +143,8 @@ export function LevelsDropdown() {
               <span>Section box</span>
             </label>
           </div>
-        </div>
+        </Popup>
       )}
-    </div>
+    </>
   );
 }

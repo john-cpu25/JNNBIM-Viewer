@@ -260,8 +260,8 @@ export interface ViewerAdapter {
   extractElementGeometries?(ids: readonly string[]): Promise<SerializedElementPayload[]>;
 
   setHidden(ids: readonly string[]): AdapterResult;
-  /** Empty array clears isolation. */
-  isolate(ids: readonly string[]): AdapterResult;
+  /** Empty array clears isolation. `ghostOthers`: the others are see-through instead of gone. */
+  isolate(ids: readonly string[], ghostOthers?: boolean): AdapterResult;
 
   fitToView(ids?: readonly string[]): AdapterResult;
   /**
