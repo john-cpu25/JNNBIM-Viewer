@@ -164,21 +164,6 @@ describe('defaultPlane', () => {
   });
 });
 
-describe('auto-rotate state (v0.6.0)', () => {
-  it('toggles, persists to localStorage and survives setModel', () => {
-    let s = init();
-    s = reducer(s, { type: 'setAutoRotate', on: false });
-    expect(s.autoRotate).toBe(false);
-    expect(localStorage.getItem('jnn-auto-rotate')).toBe('off');
-    s = reducer(s, { type: 'setModel', model });
-    expect(s.autoRotate).toBe(false);
-    s = reducer(s, { type: 'setAutoRotate', on: true });
-    expect(localStorage.getItem('jnn-auto-rotate')).toBe('on');
-    expect(init().autoRotate).toBe(true);
-    localStorage.removeItem('jnn-auto-rotate');
-  });
-});
-
 describe('folders for saved views and sections', () => {
   const view = (id: string, folder?: string) => ({
     id, folder, name: id, camera: { position: [0, 0, 1] as Vec3, target: [0, 0, 0] as Vec3, projection: 'perspective' as const },

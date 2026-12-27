@@ -1,10 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-/**
- * v0.6.0 — điều hướng "Tiêu chuẩn" + tự xoay, chạy trên adapter That Open (/?debug=1 + mẫu Kiến trúc).
- * playwright.config đặt reducedMotion 'reduce' cho mọi test (tự xoay mặc định tắt);
- * các test ở đây tự chọn reducedMotion khi cần.
- */
+/** v0.6.0 — điều hướng "Tiêu chuẩn", chạy trên adapter That Open (/?debug=1 + mẫu Kiến trúc). */
 
 async function loadArch(page: Page) {
   await expect(page.getByTestId('viewer-host')).toHaveAttribute('data-status', 'ready', { timeout: 20_000 });
@@ -35,27 +31,13 @@ async function canvasBox(page: Page) {
   return (await canvas.boundingBox())!;
 }
 
-/** Đợi tới khi thấy mô hình đang tự quay (azimuth đổi > 0.003 rad trong 1 giây). */
-async function expectRotating(page: Page) {
-  await expect
-    .poll(
-      async () => {
-        const a = await azimuth(page);
-        await page.waitForTimeout(1000);
-        return Math.abs((await azimuth(page)) - a);
-      },
-      { timeout: 20_000, intervals: [100] },
-    )
-    .toBeGreaterThan(0.003);
-}
-
 /** Chờ camera đứng yên (hết quán tính / animation fit sau khi tải). */
 async function settle(page: Page, ms = 900) {
   await page.waitForTimeout(ms);
   await waitStill(page);
 }
 
-/** Đợi tới khi vị trí camera không đổi trong 400 ms (khi tự xoay đang tắt). */
+/** Đợi tới khi vị trí camera không đổi trong 400 ms. */
 async function waitStill(page: Page) {
   await expect
     .poll(
@@ -70,92 +52,20 @@ async function waitStill(page: Page) {
     .toBeLessThan(1e-5);
 }
 
-test.describe('v0.6.0 Tự xoay', () => {
-  test('mặc định bật khi không giảm chuyển động; nút Dừng xoay / Xoay; nhớ sau khi tải lại', async ({ page }) => {
-    test.setTimeout(150_000);
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.goto('/?debug=1');
-    await loadArch(page);
-
-    const btn = page.getByTestId('auto-rotate-btn');
-    await expect(btn).toBeVisible();
-    await expect(btn).toHaveText('Dừng xoay');
-    await expect(btn).toHaveAttribute('aria-pressed', 'true');
-
-    // Đang quay: azimuth đổi theo thời gian
-    await expectRotating(page);
-
-    // Bấm "Dừng xoay" → đứng yên
-    await btn.click();
-    await expect(btn).toHaveText('Xoay');
-    await expect(btn).toHaveAttribute('aria-pressed', 'false');
-    await settle(page, 300);
-    const s0 = await azimuth(page);
-    await page.waitForTimeout(1200);
-    expect(Math.abs((await azimuth(page)) - s0)).toBeLessThan(1e-4);
-    expect(await page.evaluate(() => localStorage.getItem('jnn-auto-rotate'))).toBe('off');
-
-    // Tải lại: vẫn đứng yên
-    await page.reload();
-    await loadArch(page);
-    await expect(page.getByTestId('auto-rotate-btn')).toHaveText('Xoay');
-    await waitStill(page);
-    const r0 = await azimuth(page);
-    await page.waitForTimeout(1200);
-    expect(Math.abs((await azimuth(page)) - r0)).toBeLessThan(1e-4);
-
-    // Bấm "Xoay" → quay; tải lại vẫn quay
-    await page.getByTestId('auto-rotate-btn').click();
-    await expect(page.getByTestId('auto-rotate-btn')).toHaveText('Dừng xoay');
-    await page.reload();
-    await loadArch(page);
-    await expect(page.getByTestId('auto-rotate-btn')).toHaveText('Dừng xoay');
-    await expectRotating(page);
-  });
-
-  test('giảm chuyển động → mặc định không tự xoay', async ({ page }) => {
-    test.setTimeout(90_000);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto('/?debug=1');
-    await loadArch(page);
-    await expect(page.getByTestId('auto-rotate-btn')).toHaveText('Xoay');
-    expect(await page.evaluate(() => (window.__jnn!.getState() as any).autoRotate)).toBe(false);
-    await waitStill(page);
-    const a0 = await azimuth(page);
-    await page.waitForTimeout(1200);
-    expect(Math.abs((await azimuth(page)) - a0)).toBeLessThan(1e-4);
-  });
-
-  test('kéo và cuộn chuột không tắt tự xoay; thả ra quay tiếp', async ({ page }) => {
-    test.setTimeout(90_000);
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.goto('/?debug=1');
-    await loadArch(page);
-    const btn = page.getByTestId('auto-rotate-btn');
-    await expect(btn).toHaveText('Dừng xoay');
-    await expectRotating(page);
-
-    const box = await canvasBox(page);
-    const cx = box.x + box.width / 2;
-    const cy = box.y + box.height / 2;
-
-    const before = await azimuth(page);
-    await page.mouse.move(cx, cy);
-    await page.mouse.down({ button: 'left' });
-    await page.mouse.move(cx + 150, cy + 20, { steps: 8 });
-    await page.mouse.up({ button: 'left' });
-    expect(Math.abs((await azimuth(page)) - before)).toBeGreaterThan(0.05);
-
-    await page.mouse.wheel(0, -300);
-    await expect(btn).toHaveText('Dừng xoay');
-    expect(await page.evaluate(() => (window.__jnn!.getState() as any).autoRotate)).toBe(true);
-
-    // Sau khi quán tính lắng xuống, tự xoay chạy tiếp
-    await expectRotating(page);
-  });
+test('mô hình đứng yên sau khi mở, kể cả máy từng bật tự xoay ở bản cũ', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => localStorage.setItem('jnn-auto-rotate', 'on'));
+  await page.goto('/?debug=1');
+  await loadArch(page);
+  await expect(page.getByRole('button', { name: /^(Dừng xoay|Xoay|Stop rotation|Rotate)$/ })).toHaveCount(0);
+  await waitStill(page);
+  const before = await azimuth(page);
+  await page.waitForTimeout(2000);
+  expect(Math.abs((await azimuth(page)) - before)).toBeLessThan(1e-4);
 });
 
-test.describe('v0.6.0 Chuột preset Tiêu chuẩn (tự xoay tắt)', () => {
+test.describe('v0.6.0 Chuột preset Tiêu chuẩn', () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(() =>
       localStorage.setItem(
@@ -165,7 +75,6 @@ test.describe('v0.6.0 Chuột preset Tiêu chuẩn (tự xoay tắt)', () => {
     );
     await page.goto('/?debug=1');
     await loadArch(page);
-    await expect(page.getByTestId('auto-rotate-btn')).toHaveText('Xoay');
     expect(await page.evaluate(() => (window.__jnn!.getState() as any).navigation.preset)).toBe('standard');
     await waitStill(page);
   });
@@ -224,7 +133,7 @@ test.describe('v0.6.0 Chuột preset Tiêu chuẩn (tự xoay tắt)', () => {
   test('Ctrl + kéo trái: kéo khung chọn, camera không xoay', async ({ page }) => {
     const box = await canvasBox(page);
     const before = await camera(page);
-    // Kéo từ phải sang trái (crossing). Tránh góc trên phải (ViewCube + nút tự xoay).
+    // Kéo từ phải sang trái (crossing). Tránh góc trên phải (ViewCube).
     const x0 = box.x + box.width * 0.7;
     const y0 = box.y + box.height * 0.8;
     await page.keyboard.down('Control');

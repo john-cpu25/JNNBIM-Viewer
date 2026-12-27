@@ -36,7 +36,6 @@ export type ViewerCapability =
   | 'xray'
   | 'measure'
   | 'walk'
-  | 'autoRotate'
   | 'plan';
 
 export type ViewPreset =
@@ -274,8 +273,6 @@ export interface ViewerAdapter {
   getCamera(): AdapterResult<CameraState>;
   setProjection(projection: CameraState['projection']): AdapterResult;
   setNavigationSettings?(s: NavigationSettings): AdapterResult;
-  /** Tự xoay chậm quanh trục đứng. Tương tác của người dùng chỉ tạm dừng, không tắt. */
-  setAutoRotate?(on: boolean): AdapterResult;
   /** Rotate camera around current pivot in radians. Used for ViewCube drag. */
   orbitBy?(deltaAzimuth: number, deltaPolar: number, animate?: boolean): AdapterResult;
   /**

@@ -450,37 +450,6 @@ describe('ThatOpenViewerAdapter unit & performance', () => {
     adapter.dispose();
   });
 
-  it('v0.6.0: auto-rotate throttles fragments update and forces one update when it stops', () => {
-    const adapter = new ThatOpenViewerAdapter();
-    const updateSpy = vi.fn();
-    (adapter as any).fragments = { core: { update: updateSpy } };
-    const nowSpy = vi.spyOn(performance, 'now');
-
-    nowSpy.mockReturnValue(1000);
-    (adapter as any).setAutoRotateActive(true);
-    // 60 frames within 1 s: no per-frame update
-    for (let i = 0; i < 60; i++) {
-      nowSpy.mockReturnValue(1000 + i * 16);
-      (adapter as any).onControlsUpdate();
-    }
-    expect(updateSpy).not.toHaveBeenCalled();
-    // rest while rotating: no forced update either
-    (adapter as any).onControlsRest();
-    expect(updateSpy).not.toHaveBeenCalled();
-    // after 1 s: one throttled (non-forced) update
-    nowSpy.mockReturnValue(2100);
-    (adapter as any).onControlsUpdate();
-    expect(updateSpy).toHaveBeenCalledTimes(1);
-    expect(updateSpy).toHaveBeenLastCalledWith();
-    // stop → forced update once
-    (adapter as any).setAutoRotateActive(false);
-    expect(updateSpy).toHaveBeenCalledTimes(2);
-    expect(updateSpy).toHaveBeenLastCalledWith(true);
-
-    nowSpy.mockRestore();
-    adapter.dispose();
-  });
-
   it('v0.6.0: standard preset never anchors the pivot', () => {
     const adapter = new ThatOpenViewerAdapter();
     const setOrbitPoint = vi.fn();

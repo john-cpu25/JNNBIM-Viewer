@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { FolderOpen, Footprints, HelpCircle, Loader2, Pause, RotateCw } from 'lucide-react';
+import { FolderOpen, Footprints, HelpCircle, Loader2 } from 'lucide-react';
 import type { JnnModel } from '../domain/model';
 import { ThreeViewerAdapter } from '../viewer/ThreeViewerAdapter';
 import { ThatOpenViewerAdapter } from '../viewer/ThatOpenViewerAdapter';
@@ -323,10 +323,6 @@ export const Viewport = memo(function Viewport({
   useEffect(() => {
     viewer?.setNavigationSettings?.(state.navigation);
   }, [viewer, state.navigation]);
-  useEffect(() => {
-    // A model that turns away is hard to click on.
-    viewer?.setAutoRotate?.(state.autoRotate && !state.measurePanelOpen);
-  }, [viewer, state.autoRotate, state.measurePanelOpen]);
   // Quantities of whole elements are ordinary clicks for the viewer.
   const viewerTool =
     state.measureTool === 'volume' || (state.measureTool === 'area' && state.measureScope.area !== 'draw') ? null : state.measureTool;
@@ -481,25 +477,6 @@ export const Viewport = memo(function Viewport({
           {inPlan && state.cropShown.plan && !state.plan?.drawing && <PlanCrop />}
           {flatSection && state.cropShown.section && <SectionCrop />}
           {flatSection && <SectionBar onLookStraight={() => report(lookAtSection(viewer, state))} />}
-          {!showEmptyState && !onDrawing && viewer?.capabilities.has('autoRotate') && (
-            <button
-              type="button"
-              data-testid="auto-rotate-btn"
-              aria-pressed={state.autoRotate}
-              title={state.autoRotate ? t('viewport.autoRotateTitleOn') : t('viewport.autoRotateTitleOff')}
-              onClick={() => dispatch({ type: 'setAutoRotate', on: !state.autoRotate })}
-              className={cn(
-                'absolute right-3 z-20 flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-medium shadow-float backdrop-blur transition-colors',
-                !compact && !isNarrow ? 'top-[162px]' : 'top-3',
-                state.autoRotate
-                  ? 'border-accent/40 bg-accent/15 text-accent hover:bg-accent/25'
-                  : 'border-line bg-surface/95 text-ink hover:bg-surface-2',
-              )}
-            >
-              {state.autoRotate ? <Pause size={13} /> : <RotateCw size={13} />}
-              <span>{state.autoRotate ? t('viewport.autoRotateStop') : t('viewport.autoRotateStart')}</span>
-            </button>
-          )}
           {state.section && !inPlan && !flatSection && <SectionPanel compact={compact} />}
           {state.colorFilter && !showEmptyState && <ColorFilterPanel belowCube={!compact && !isNarrow && !onDrawing} />}
           <DimensionLayer host={hostRef} />

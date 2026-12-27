@@ -13,7 +13,7 @@ import { listed, refreshed, type AppState } from './store';
 export const OWN = [
   'hovered', 'visibility', 'section', 'sectionFrameVisible', 'sectionPickMode', 'sectionPickKind', 'smallBoxSize', 'plan', 'planCrop',
   'sectionView', 'cropShown', 'initialSectionBox', 'lastSectionBox', 'lastSectionPlane', 'xray', 'colorFilter', 'projection', 'gridVisible',
-  'autoRotate', 'measureTool', 'measurements', 'dimensions', 'takeoffs', 'viewerMeasurements', 'measureHover', 'dimension', 'measureScope',
+  'measureTool', 'measurements', 'dimensions', 'takeoffs', 'viewerMeasurements', 'measureHover', 'dimension', 'measureScope',
   'measurementsVisible', 'measurePanelOpen', 'selectedStoreyId', 'walkMode', 'followSelection',
 ] as const satisfies readonly (keyof AppState)[];
 

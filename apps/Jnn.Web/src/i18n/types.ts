@@ -221,10 +221,6 @@ export interface Translations {
   'nav.standardPivotNote': string;
   'settings.standardOptionDesc': string;
   'settings.pivotOptionsLegacyOnly': string;
-  'viewport.autoRotateStop': string;
-  'viewport.autoRotateStart': string;
-  'viewport.autoRotateTitleOn': string;
-  'viewport.autoRotateTitleOff': string;
   'nav.helpTitle': string;
   'nav.presetRevit': string;
   'nav.presetClassic': string;

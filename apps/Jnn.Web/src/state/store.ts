@@ -33,7 +33,6 @@ import { loadSavedViews, mergeSavedViews, saveSavedViews, MAX_SAVED_VIEWS, type 
 import { currentLocale, translate } from '../i18n';
 import { loadCategoryColors, saveCategoryColors } from '../lib/categoryColors';
 import { loadSelectionColor, saveSelectionColor } from '../lib/selectionColor';
-import { loadAutoRotate, saveAutoRotate } from '../lib/autoRotatePref';
 
 export type Theme = 'light' | 'dark';
 export type MobilePane = 'explorer' | 'viewer' | 'properties';
@@ -94,8 +93,6 @@ export interface AppState {
   propertiesOpen: boolean;
   rightTab: 'properties' | 'clash' | 'rules' | 'views';
   gridVisible: boolean;
-  /** Tự xoay chậm quanh trục đứng (lưu localStorage `jnn-auto-rotate`). */
-  autoRotate: boolean;
   navigation: NavigationSettings;
   settingsOpen: boolean;
   mobilePane: MobilePane;
@@ -249,7 +246,6 @@ export type Action =
   | { type: 'setGridVisible'; visible: boolean }
   | { type: 'setNavigation'; settings: Partial<NavigationSettings> }
   | { type: 'resetNavigation' }
-  | { type: 'setAutoRotate'; on: boolean }
   | { type: 'setSettingsOpen'; open: boolean }
   | { type: 'setMobilePane'; pane: MobilePane }
   | { type: 'notify'; tone: Notice['tone']; text: string }
@@ -491,7 +487,6 @@ export function createInitialState(model: JnnModel, theme: Theme): AppState {
     rightTab: 'properties',
     gridVisible: true,
     navigation: loadSavedNav(),
-    autoRotate: loadAutoRotate(),
     settingsOpen: false,
     mobilePane: 'viewer',
     notices: [],
@@ -720,9 +715,6 @@ export function reducer(state: AppState, action: Action): AppState {
       } catch {}
       return { ...state, navigation: next };
     }
-    case 'setAutoRotate':
-      saveAutoRotate(action.on);
-      return { ...state, autoRotate: action.on };
     case 'setSettingsOpen':
       return { ...state, settingsOpen: action.open };
     case 'setTheme':
@@ -755,7 +747,6 @@ export function reducer(state: AppState, action: Action): AppState {
         categoryColors: state.categoryColors,
         selectionColor: state.selectionColor,
         navigation: state.navigation,
-        autoRotate: state.autoRotate,
         settingsOpen: state.settingsOpen,
         sectionFrameVisible: state.sectionFrameVisible,
       };

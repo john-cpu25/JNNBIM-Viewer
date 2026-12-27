@@ -1,21 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import CameraControls from 'camera-controls';
 import {
-  AUTO_ROTATE_MAX_DT,
-  AUTO_ROTATE_RAD_PER_SEC,
-  autoRotateStep,
   baseMapping,
   dollyToCursorFor,
   intentOnDown,
-  isPlanPolar,
-  shouldPauseAutoRotate,
   smoothTimeFor,
   usesPivotAnchoring,
-  type AutoRotatePauseState,
 } from './navigation';
 import { DEFAULT_NAV } from './ViewerAdapter';
 import { migrateNavSettings, NAV_SETTINGS_VERSION } from '../state/store';
-import { AUTO_ROTATE_KEY, loadAutoRotate, saveAutoRotate } from '../lib/autoRotatePref';
 
 const A = CameraControls.ACTION;
 
@@ -71,61 +64,5 @@ describe('nav settings migration to v3', () => {
   it('falls back to default for garbage', () => {
     expect(migrateNavSettings(null).settings).toEqual(DEFAULT_NAV);
     expect(migrateNavSettings({ preset: 'weird', version: 2 }).settings.preset).toBe('autodesk');
-  });
-});
-
-describe('auto-rotate', () => {
-  afterEach(() => {
-    localStorage.clear();
-    vi.unstubAllGlobals();
-  });
-
-  it('step: 1 turn / 60 s, clamped dt, ignores bad dt', () => {
-    expect(AUTO_ROTATE_RAD_PER_SEC * 60).toBeCloseTo(2 * Math.PI);
-    expect(autoRotateStep(1 / 60)).toBeCloseTo(-AUTO_ROTATE_RAD_PER_SEC / 60);
-    expect(autoRotateStep(5)).toBeCloseTo(-AUTO_ROTATE_RAD_PER_SEC * AUTO_ROTATE_MAX_DT);
-    expect(autoRotateStep(0)).toBe(0);
-    expect(autoRotateStep(-1)).toBe(0);
-    expect(autoRotateStep(Number.NaN)).toBe(0);
-  });
-
-  it('pauses on any interaction / animation / hidden tab / no model / ortho plan view', () => {
-    const idle: AutoRotatePauseState = {
-      userControlling: false,
-      gestureActive: false,
-      gizmoDrag: false,
-      walkMode: false,
-      measureTool: false,
-      cameraAnimating: false,
-      documentHidden: false,
-      hasModel: true,
-      orthoPlanView: false,
-    };
-    expect(shouldPauseAutoRotate(idle)).toBe(false);
-    for (const key of Object.keys(idle) as (keyof AutoRotatePauseState)[]) {
-      const s = { ...idle, [key]: !idle[key] };
-      expect(shouldPauseAutoRotate(s), key).toBe(true);
-    }
-  });
-
-  it('plan view detection', () => {
-    expect(isPlanPolar(0.01)).toBe(true);
-    expect(isPlanPolar(Math.PI - 0.01)).toBe(true);
-    expect(isPlanPolar(Math.PI / 3)).toBe(false);
-  });
-
-  it('default: on without reduced motion, off with reduced motion; saved choice wins', () => {
-    const mm = (reduce: boolean) => vi.fn().mockReturnValue({ matches: reduce });
-    vi.stubGlobal('matchMedia', mm(false));
-    expect(loadAutoRotate()).toBe(true);
-    vi.stubGlobal('matchMedia', mm(true));
-    expect(loadAutoRotate()).toBe(false);
-
-    saveAutoRotate(true);
-    expect(localStorage.getItem(AUTO_ROTATE_KEY)).toBe('on');
-    expect(loadAutoRotate()).toBe(true);
-    vi.stubGlobal('matchMedia', mm(false));
-    saveAutoRotate(false);
-    expect(loadAutoRotate()).toBe(false);
   });
 });

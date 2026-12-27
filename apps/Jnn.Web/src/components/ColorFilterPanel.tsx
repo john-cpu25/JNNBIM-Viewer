@@ -23,7 +23,7 @@ export function ColorFilterPanel({ belowCube }: { belowCube: boolean }) {
       data-testid="color-filter-panel"
       className={cn(
         'absolute right-3 z-20 flex w-60 max-w-[calc(100%-24px)] flex-col rounded-lg border border-line bg-surface/95 text-xs shadow-float backdrop-blur',
-        belowCube ? 'top-[200px] max-h-[calc(100%-290px)]' : 'top-14 max-h-[calc(100%-150px)]',
+        belowCube ? 'top-[162px] max-h-[calc(100%-252px)]' : 'top-14 max-h-[calc(100%-150px)]',
       )}
     >
       <div className="flex items-center gap-1 py-1.5 pr-1.5 pl-3">

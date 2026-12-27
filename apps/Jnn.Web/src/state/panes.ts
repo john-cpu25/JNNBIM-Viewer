@@ -253,7 +253,7 @@ export function panesReducer(state: PanesState, action: PanesAction): PanesState
       // A plain 3D view, whatever the first one is showing.
       const fresh = pick(createInitialState(shared.model, shared.theme), OWN);
       const key = first.key + 1;
-      const own = withTab(shared, { ...fresh, autoRotate: false, colorFilter: first.own.colorFilter, gridVisible: first.own.gridVisible }, freshTab(shared));
+      const own = withTab(shared, { ...fresh, colorFilter: first.own.colorFilter, gridVisible: first.own.gridVisible }, freshTab(shared));
       return { ...state, panes: [first, singleTab(key, state.nextTab, own)], active: key, nextTab: state.nextTab + 1 };
     }
     case 'close': {

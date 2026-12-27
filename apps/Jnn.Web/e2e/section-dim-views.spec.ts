@@ -57,7 +57,6 @@ test('what a section cuts can be dimensioned and picked, and stays there while i
 
   // A drawing: dragging moves it, nothing turns it into a 3D view, and there is no cube to do so.
   await expect(page.getByTestId('viewcube-canvas')).toHaveCount(0);
-  await expect(page.getByTestId('auto-rotate-btn')).toHaveCount(0);
   const view = () => page.evaluate(() => {
     const c = (window.__jnn!.viewer.getCamera() as any).value;
     const l = Math.hypot(...c.position.map((v: number, i: number) => v - c.target[i]));

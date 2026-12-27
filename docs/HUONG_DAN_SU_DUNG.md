@@ -26,7 +26,7 @@ Chào mừng bạn đến với **JNN BIM Viewer** — Trình xem và phân tíc
 
 ## 2. ĐIỀU HƯỚNG 3D & KHAI THÁC DỮ LIỆU MÔ HÌNH
 
-### 2.0. Điều hướng mặc định kiểu Autodesk Viewer & Tự xoay
+### 2.0. Điều hướng mặc định kiểu Autodesk Viewer
 
 Sơ đồ chuột mặc định là **Autodesk Viewer**. Máy đang dùng sơ đồ Tiêu chuẩn được chuyển sang **một lần**. Muốn dùng lại kiểu cũ: **Cài đặt** → **Điều hướng** → chọn **Tiêu chuẩn**, **Revit** hoặc **Cổ điển**.
 
@@ -54,13 +54,6 @@ Bảng cấu trúc bên trái và bảng bên phải thu gọn được bằng n
 | **Thêm / bớt chọn** | `Ctrl` + click |
 | **Kéo khung chọn** | `Ctrl` + kéo trái (kéo trái → phải: chọn cấu kiện nằm trọn trong khung; phải → trái: chọn cả cấu kiện bị khung cắt qua). Kết quả được thêm vào vùng chọn hiện có |
 | **Đưa cấu kiện đang chọn vào giữa** | Phím `F` |
-
-**Tự xoay (chế độ 3D)**
-- Mô hình tự quay chậm quanh trục đứng (1 vòng / 60 giây).
-- Nút ở góc trên bên phải vùng mô hình (dưới ViewCube): ghi **"Dừng xoay"** khi đang quay. Bấm vào thì mô hình đứng yên và nút đổi thành **"Xoay"**. Trang nhớ lựa chọn, mở lại vẫn giữ.
-- Kéo hay cuộn chuột **không** tắt tự xoay. Trong lúc kéo, mô hình tạm ngừng quay; thả chuột ra là quay tiếp. Chỉ nút trên mới bật / tắt được.
-- Tự xoay cũng tạm ngừng khi: đang đo, đang kéo mặt cắt, chế độ đi bộ, camera đang chuyển góc nhìn (ViewCube, phím `1`–`6`, `F`, góc nhìn đã lưu), tab trình duyệt bị ẩn, hoặc đang ở hình chiếu trục đo nhìn thẳng từ trên / dưới.
-- Nếu hệ điều hành bật **giảm chuyển động** (Reduce motion) thì mặc định **không** tự xoay.
 
 ### 2.1. Sơ đồ Revit & Cổ điển (Mốc 4, vẫn chọn được trong Cài đặt)
 

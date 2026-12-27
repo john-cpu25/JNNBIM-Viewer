@@ -75,10 +75,6 @@ import {
   usesPivotAnchoring,
   dollyToCursorFor,
   smoothTimeFor,
-  autoRotateStep,
-  shouldPauseAutoRotate,
-  isPlanPolar,
-  AUTO_ROTATE_LOD_INTERVAL_MS,
   type GestureIntent,
   type HoverCache,
 } from './navigation';
@@ -230,7 +226,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     'sectionBox',
     'measure',
     'walk',
-    'autoRotate',
     'plan',
   ]);
 
@@ -312,16 +307,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   private keysActive = true;
   /** Last copy of models from another view. */
   private copying: Promise<unknown> = Promise.resolve();
-  /** Setting tự xoay (chỉ nút trên UI đổi được). */
-  private autoRotateOn = false;
-  private autoRotateRaf: number | null = null;
-  private autoRotateLastT = 0;
-  /** true khi frame trước thực sự đã xoay (không bị tạm dừng). */
-  private autoRotateActive = false;
-  private autoRotateLastLod = 0;
-  /** Camera đang chạy animation có chủ đích (fit, view preset, ViewCube, góc nhìn đã lưu…). */
-  private cameraAnimating = false;
-  private cameraAnimTimer: ReturnType<typeof setTimeout> | null = null;
   private selectionCenter: THREE.Vector3 | null = null;
   private selectionCenterReq = 0;
   private raycastInFlight = false;
@@ -373,31 +358,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     return getIfcCacheStats();
   }
 
-  /**
-   * Gọi ngay trước mọi lần di chuyển camera có chủ đích (fit, view preset, setCamera…).
-   * Ngoài việc reset focal offset, nó đánh dấu camera đang animation để tự xoay tạm dừng
-   * cho đến khi camera `rest` (hoặc tối đa 1,5 giây).
-   */
+  /** Gọi ngay trước mọi lần di chuyển camera có chủ đích (fit, view preset, setCamera…). */
   private resetPivotOffset() {
     this.world?.camera.controls.setFocalOffset(0, 0, 0, false);
-    this.markCameraAnimating();
-  }
-
-  private markCameraAnimating(ms = 1500) {
-    this.cameraAnimating = true;
-    if (this.cameraAnimTimer) clearTimeout(this.cameraAnimTimer);
-    this.cameraAnimTimer = setTimeout(() => {
-      this.cameraAnimating = false;
-      this.cameraAnimTimer = null;
-    }, ms);
-  }
-
-  private clearCameraAnimating() {
-    this.cameraAnimating = false;
-    if (this.cameraAnimTimer) {
-      clearTimeout(this.cameraAnimTimer);
-      this.cameraAnimTimer = null;
-    }
   }
 
   /**
@@ -994,105 +957,17 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
   private onControlsEnd = () => {
     this.userControlling = false;
-    // Chờ quán tính sau khi thả chuột lắng xuống (`rest`) rồi tự xoay mới chạy tiếp.
-    if (this.autoRotateOn) this.markCameraAnimating(800);
   };
 
   private onControlsUpdate = () => {
     if (this.userControlling || !this.fragments) return;
-    if (this.autoRotateActive) {
-      // Tự xoay đổi camera mỗi frame: KHÔNG update fragments mỗi frame (gây khựng, xem v0.4.1).
-      const now = performance.now();
-      if (now - this.autoRotateLastLod < AUTO_ROTATE_LOD_INTERVAL_MS) return;
-      this.autoRotateLastLod = now;
-    }
     this.fragments.core.update();
   };
 
   private onControlsRest = () => {
-    this.clearCameraAnimating();
-    if (!this.userControlling && !this.autoRotateActive && this.fragments) {
+    if (!this.userControlling && this.fragments) {
       this.fragments.core.update(true);
     }
-  };
-
-  /* ---------------------------------------------------------------- */
-  /* Tự xoay                                                           */
-  /* ---------------------------------------------------------------- */
-
-  setAutoRotate(on: boolean): AdapterResult {
-    this.autoRotateOn = on;
-    if (on) {
-      if (this.autoRotateRaf === null && !this.disposed) {
-        this.autoRotateLastT = performance.now();
-        this.autoRotateRaf = requestAnimationFrame(this.autoRotateTick);
-      }
-    } else {
-      this.stopAutoRotateLoop();
-    }
-    return okVoid;
-  }
-
-  isAutoRotating(): boolean {
-    return this.autoRotateActive;
-  }
-
-  private stopAutoRotateLoop() {
-    if (this.autoRotateRaf !== null) {
-      cancelAnimationFrame(this.autoRotateRaf);
-      this.autoRotateRaf = null;
-    }
-    this.setAutoRotateActive(false);
-  }
-
-  private setAutoRotateActive(active: boolean) {
-    if (this.autoRotateActive === active) return;
-    this.autoRotateActive = active;
-    if (active) {
-      if (this.nav.preset === 'autodesk' && this.world) {
-        // Turn around what is visible, not around the last orbit pivot.
-        const center = this.visibleCenter();
-        if (center && this.isOnScreen(center)) OBC.setOrbitPoint(this.world.camera.controls, center);
-      }
-      this.autoRotateLastLod = performance.now();
-    } else if (!this.userControlling && this.fragments && !this.disposed) {
-      // Dừng / tạm dừng: cập nhật LOD đầy đủ một lần.
-      this.fragments.core.update(true);
-    }
-  }
-
-  private autoRotatePaused(): boolean {
-    const controls = this.world?.camera.controls;
-    return shouldPauseAutoRotate({
-      userControlling: this.userControlling,
-      gestureActive: this.gesture !== null,
-      gizmoDrag: this.gizmoDrag !== null,
-      walkMode: this.walkMode,
-      measureTool: this.currentMeasureTool !== null,
-      cameraAnimating: this.cameraAnimating,
-      documentHidden: typeof document !== 'undefined' && document.hidden,
-      hasModel: this.modelsMap.size > 0,
-      orthoPlanView:
-        // A flat view of a side would be lost by turning.
-        this.flatOnly || this.faceView || (this.currentProjection === 'orthographic' && !!controls && isPlanPolar(controls.polarAngle)),
-    });
-  }
-
-  private autoRotateTick = (now: number) => {
-    this.autoRotateRaf = null;
-    if (this.disposed || !this.autoRotateOn || !this.world) {
-      this.setAutoRotateActive(false);
-      return;
-    }
-    const dt = (now - this.autoRotateLastT) / 1000;
-    this.autoRotateLastT = now;
-    if (this.autoRotatePaused()) {
-      this.setAutoRotateActive(false);
-    } else {
-      this.setAutoRotateActive(true);
-      this.world.camera.controls.rotate(autoRotateStep(dt), 0, false);
-    }
-    this.autoRotateRaf = requestAnimationFrame(this.autoRotateTick);
   };
 
   private showPivot(point: THREE.Vector3) {
@@ -1581,13 +1456,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     }
     this.disposed = true;
     this.userControlling = false;
-    this.autoRotateOn = false;
-    if (this.autoRotateRaf !== null) {
-      cancelAnimationFrame(this.autoRotateRaf);
-      this.autoRotateRaf = null;
-    }
-    this.autoRotateActive = false;
-    this.clearCameraAnimating();
     if (this.cameraChangeRaf !== null) {
       cancelAnimationFrame(this.cameraChangeRaf);
       this.cameraChangeRaf = null;
@@ -2353,8 +2221,6 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
   orbitBy(deltaAzimuth: number, deltaPolar: number, animate = false): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
     if (this.flatOnly) return okVoid;
-    // ViewCube drag: tạm dừng tự xoay trong lúc kéo.
-    this.markCameraAnimating(400);
     this.world.camera.controls.rotate(deltaAzimuth, deltaPolar, animate);
     return okVoid;
   }
