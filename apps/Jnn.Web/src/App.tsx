@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Dispatch } from 'react';
 import { createSampleModel } from './domain/sampleModel';
 import { createEmptyModel } from './domain/model';
-import { AppContext, type AppContextValue, type Pane } from './state/AppContext';
+import { AppContext, type AppContextValue, type Pane, type TabInfo, type Tabs } from './state/AppContext';
 import { createInitialState, type Action, type AppState } from './state/store';
-import { createPanes, panesReducer, viewOf, type PanesState } from './state/panes';
+import { createPanes, NEEDS_CAMERA, panesReducer, viewOf, type Cameras, type PanesState } from './state/panes';
+import { kindOf, shownIn, type PaneState } from './state/tabs';
 import { applyTheme, initialTheme } from './lib/theme';
 import { readLayout, useLayout } from './lib/useLayout';
 import { useShortcuts } from './lib/useShortcuts';
@@ -14,6 +15,7 @@ import { RightPanel } from './components/RightPanel';
 import { debugEnabled, isSampleMode, Viewport } from './components/Viewport';
 import { PaneFrame, SplitView } from './components/SplitView';
 import { StatusBar } from './components/StatusBar';
+import { ViewTabs } from './components/ViewTabs';
 import { MobileNav } from './components/MobileNav';
 import { Notices } from './components/Notices';
 import { CollapseHandle, PanelRail } from './components/SidePanels';
@@ -43,6 +45,7 @@ function usePaneContext(
   pane: Pane | undefined,
   key: number,
   other: Pane | null,
+  tabs: Tabs | null,
   { root, primaryViewer, canSplit, stableSplit, close }: {
     root: PanesState;
     primaryViewer: ViewerAdapter | null;
@@ -60,6 +63,7 @@ function usePaneContext(
         ? {
             ...pane,
             other,
+            tabs,
             active,
             primaryViewer,
             selectedElsewhere,
@@ -67,7 +71,19 @@ function usePaneContext(
             toggleSplit: isSplit ? () => close(key) : canSplit ? stableSplit : null,
           }
         : null,
-    [pane?.state, pane?.dispatch, pane?.viewer, key, other, active, primaryViewer, selectedElsewhere, isSplit, canSplit, stableSplit, close],
+    [pane?.state, pane?.dispatch, pane?.viewer, key, other, tabs, active, primaryViewer, selectedElsewhere, isSplit, canSplit, stableSplit, close],
+  );
+}
+
+/** Tabs of one view, the same object while they stay as they are. */
+function useTabs(pane: PaneState | undefined, actions: Pick<Tabs, 'show' | 'close' | 'add' | 'drop'> | null): Tabs | null {
+  const list = pane?.tabs.map((t): TabInfo => {
+    const own = shownIn(pane, t);
+    return { id: t.id, kind: kindOf(own), storeyId: own.plan?.storeyId, sectionId: own.sectionView?.id };
+  });
+  return useMemo(
+    () => (pane && list && actions ? { pane: pane.key, list, front: pane.tab, look: pane.look, ...actions } : null),
+    [pane?.key, JSON.stringify(list), pane?.tab, pane?.look, actions],
   );
 }
 
@@ -76,6 +92,7 @@ interface PaneLinks {
   dispatch: Dispatch<Action>;
   onViewer: (v: ViewerAdapter | null) => void;
   activate: () => void;
+  tabs: Pick<Tabs, 'show' | 'close' | 'add' | 'drop'>;
 }
 
 /** Narrower than this the tools of a view no longer fit, pixels. */
@@ -93,14 +110,31 @@ export default function App() {
   const [viewers, setViewers] = useState<Record<number, ViewerAdapter | null>>({});
   const { shared, panes } = root;
 
+  const looking = useRef(viewers);
+  looking.current = viewers;
+  /** Where the views look from now, for a tab that is put away. */
+  const cameras = (): Cameras =>
+    Object.fromEntries(
+      Object.entries(looking.current).map(([key, viewer]) => {
+        const c = viewer?.getCamera();
+        return [key, c?.ok ? c.value : null];
+      }),
+    );
+
   const links = useRef(new Map<number, PaneLinks>());
   const linksOf = (key: number): PaneLinks => {
     let l = links.current.get(key);
     if (!l) {
       l = {
-        dispatch: (action) => send({ type: 'in', pane: key, action }),
+        dispatch: (action) => send({ type: 'in', pane: key, action, ...(NEEDS_CAMERA.has(action.type) && { cameras: cameras() }) }),
         onViewer: (v) => setViewers((all) => ({ ...all, [key]: v })),
         activate: () => send({ type: 'activate', pane: key }),
+        tabs: {
+          show: (tab) => send({ type: 'showTab', pane: key, tab, cameras: cameras() }),
+          close: (tab) => send({ type: 'closeTab', pane: key, tab, cameras: cameras() }),
+          add: () => send({ type: 'newTab', pane: key, cameras: cameras() }),
+          drop: ({ pane, tab }, before) => send({ type: 'moveTab', pane, tab, to: key, before, cameras: cameras() }),
+        },
       };
       links.current.set(key, l);
     }
@@ -130,7 +164,7 @@ export default function App() {
   };
   const close = (key: number) => {
     const stays = panes.find((p) => p.key !== key)!.key;
-    send({ type: 'close', pane: key });
+    send({ type: 'close', pane: key, cameras: cameras() });
     for (const panel of folded.current.splice(0)) send({ type: 'in', pane: stays, action: { type: 'togglePanel', panel, open: true } });
   };
 
@@ -141,7 +175,11 @@ export default function App() {
   const common = { root, primaryViewer, canSplit, stableSplit, close: useCallback((key: number) => latest.current.close(key), []) };
   // Only what the other view is asked about: it would draw everything again at each move of the mouse here.
   const [mine, across] = [useOther(views[0]), useOther(views[1])];
-  const contexts = [usePaneContext(views[0]!, first.key, second ? across : null, common), usePaneContext(views[1], second?.key ?? -1, mine, common)];
+  const tabs = [useTabs(first, linksOf(first.key).tabs), useTabs(second, second ? linksOf(second.key).tabs : null)] as const;
+  const contexts = [
+    usePaneContext(views[0]!, first.key, second ? across : null, tabs[0], common),
+    usePaneContext(views[1], second?.key ?? -1, mine, tabs[1], common),
+  ];
   const activeContext = second && root.active === second.key ? contexts[1]! : contexts[0]!;
   const { state, dispatch } = activeContext;
   const toggleSplit = second ? () => close(second.key) : canSplit ? split : null;
@@ -207,7 +245,12 @@ export default function App() {
                   onActivate: linksOf(key).activate,
                   content: (
                     <AppContext.Provider value={contexts[i]!}>
-                      <Viewport model={state.model} onViewer={linksOf(key).onViewer} compact={isNarrow} source={i > 0 ? primaryViewer : null} />
+                      <div className="flex h-full flex-col">
+                        {!isNarrow && shared.model.elements.length > 0 && <ViewTabs />}
+                        <div className="relative min-h-0 flex-1">
+                          <Viewport model={state.model} onViewer={linksOf(key).onViewer} compact={isNarrow} source={i > 0 ? primaryViewer : null} />
+                        </div>
+                      </div>
                       {second && <PaneFrame />}
                     </AppContext.Provider>
                   ),

@@ -41,6 +41,8 @@ export function SavedViewsPanel() {
   };
 
   const handleApply = (v: SavedView) => {
+    // First: where a plan or section is looked at now is remembered with its tab.
+    dispatch({ type: 'applySavedView', view: v });
     if (viewer) {
       viewer.setCamera(v.camera, true);
       viewer.setSection(v.section);
@@ -54,7 +56,6 @@ export function SavedViewsPanel() {
       }
       viewer.setXray(v.xray);
     }
-    dispatch({ type: 'applySavedView', view: v });
     dispatch({ type: 'notify', tone: 'info', text: t('savedViews.restored', { name: v.name }) });
   };
 

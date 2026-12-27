@@ -114,8 +114,8 @@ interface SnapItem {
   faces: { n: Vec3; d: number }[];
 }
 
-/** Height of the bars that lie over the view at the top and the bottom, pixels: a drawing goes between them. */
-const BARS = 70;
+/** Height of the bars that lie over the view at the top and the bottom, pixels: a drawing goes between them. In a narrow view they take two rows. */
+const barsOver = (width: number) => (width < 740 ? 105 : 70);
 
 /** Pixels around the cursor where the outline of a cut is looked for. */
 const SNAP_REACH = 14;
@@ -2132,19 +2132,20 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
 
     const dir = turnedToThree(dirModel, options?.trueNorth ? 0 : this.buildingRotation());
     if (FACE_PRESETS.has(preset)) this.viewFlat(dir);
-    else this.leaveFaceView(() => this.frameOrDefault(dir));
+    // Once a switch of the projection that is under way is done.
+    else this.leaveFaceView(() => this.setProjection(this.currentProjection, () => this.frameOrDefault(dir)));
     return okVoid;
   }
 
-  lookFrom(direction: Vec3, options?: { stayFlat?: boolean }): AdapterResult {
+  lookFrom(direction: Vec3, animate = true): AdapterResult {
     if (!this.world) return fail('not-loaded', 'Viewer is not mounted.');
     const dir = toThree(direction);
-    this.viewFlat(dir, !options?.stayFlat, () => {
+    this.viewFlat(dir, false, () => {
       const section = this.currentSection;
       if (section?.kind !== 'box') return this.frameOrDefault(dir);
       // All of the section, with the frame around it that crops it.
       const box = new THREE.Box3().setFromPoints([toThree(section.min), toThree(section.max)]);
-      this.frameThreeBox(box, dir, true, section.rotation, BARS);
+      this.frameThreeBox(box, dir, animate, section.rotation, barsOver(this.world?.renderer?.three.domElement.clientWidth ?? Infinity));
     });
     return okVoid;
   }
@@ -2160,9 +2161,9 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
       // Only now: until the camera is on its way it still looks the old way.
       if (temporary) this.faceView = true;
     };
-    if (this.currentProjection === 'orthographic') return place();
+    const wasFlat = this.currentProjection === 'orthographic';
     this.setProjection('orthographic', place);
-    this.events.emit('projectionChange', { projection: 'orthographic' });
+    if (!wasFlat) this.events.emit('projectionChange', { projection: 'orthographic' });
   }
 
   /** Whether the camera looks, or is flying to look, straight along an axis of the building, the file or the section. */
@@ -2268,10 +2269,8 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
         void controls.zoomTo((cam.top - cam.bottom) / state.viewHeight, animate);
       }
     };
-    if (state.projection !== this.currentProjection) return this.setProjection(state.projection, place);
-    this.faceView &&= this.isFaceDirection(pos.clone().sub(target));
-    place();
-    return okVoid;
+    if (state.projection === this.currentProjection) this.faceView &&= this.isFaceDirection(pos.clone().sub(target));
+    return this.setProjection(state.projection, place);
   }
 
   setPlanMode(on: boolean, rotation = 0, camera?: CameraState | null): AdapterResult {
@@ -2379,20 +2378,22 @@ export class ThatOpenViewerAdapter implements ViewerAdapter {
     this.currentProjection = projection;
     const target = projection === 'orthographic' ? 'Orthographic' : 'Perspective';
     const { projection: manager } = this.world.camera;
-    if (this.projectionSwitch?.target !== target) {
-      if (manager.current === target) {
-        onReady?.();
-        return okVoid;
-      }
-      // One switch at a time: repeating a switch that is under way would change the camera distance twice.
-      const done = manager.set(target).then(() => {
+    const last = this.projectionSwitch;
+    if (!last && manager.current === target) {
+      onReady?.();
+      return okVoid;
+    }
+    if (last?.target !== target) {
+      // One switch at a time: repeating a switch that is under way would change the camera distance twice,
+      // and switching back meanwhile would leave the camera halfway.
+      const done = (last ? last.done.then(() => manager.set(target)) : manager.set(target)).then(() => {
         if (this.projectionSwitch?.done === done) this.projectionSwitch = null;
         // The switch can come in the middle of an orbit.
         this.applyMouseMapping(this.gesture?.intent === 'orbit');
       });
       this.projectionSwitch = { target, done };
     }
-    this.projectionSwitch.done
+    this.projectionSwitch!.done
       .then(() => {
         if (this.currentProjection === projection && !this.disposed) onReady?.();
       })

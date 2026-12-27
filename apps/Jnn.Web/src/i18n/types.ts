@@ -152,6 +152,13 @@ export interface Translations {
   'plan.drawSectionTitle': string;
   'plan.drawStart': string;
   'plan.drawEnd': string;
+  'tabs.title': string;
+  'tabs.close': string;
+  'tabs.add': string;
+  'tabs.new3d': string;
+  'tabs.hint': string;
+  'hidden.count': string;
+  'hidden.showAll': string;
   'split.open': string;
   'split.close': string;
   'split.closePane': string;

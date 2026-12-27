@@ -30,6 +30,7 @@ export type CommandId =
   | 'sectionViewBox'
   | 'togglePlan'
   | 'toggleColorFilter'
+  | 'closePlan'
   | 'closeSectionView'
   | 'sectionOff'
   | 'saveView'
@@ -90,13 +91,18 @@ export async function boundsOfIds(
   return (await v?.getBoundsOf?.(ids, rotation)) ?? null;
 }
 
-/** Shows a drawn section flat in this view, in place of the plan, section or 3D view it has now. */
+/** Shows a plan in this view, in a tab of its own. Without a storey, the one that was open last. */
+export function openPlan(storeyId: string | undefined, s: AppState, dispatch: Dispatch<Action>, v: ViewerAdapter | null): void {
+  if (s.walkMode) runCommand('toggleWalk', s, dispatch, v);
+  dispatch({ type: 'enterPlan', bounds: boundsOfModel(s, v), storeyId });
+}
+
+/** Shows a drawn section flat in this view, in a tab of its own. */
 export function openSection(section: SavedSection, s: AppState, dispatch: Dispatch<Action>, v: ViewerAdapter | null): void {
   const bounds = v?.getModelBounds(undefined, section.rotation);
   if (!bounds?.ok) return;
   if (s.walkMode) runCommand('toggleWalk', s, dispatch, v);
-  const camera = v?.getCamera();
-  dispatch({ type: 'openSection', id: section.id, bounds: bounds.value, camera: camera?.ok ? camera.value : null });
+  dispatch({ type: 'openSection', id: section.id, bounds: bounds.value });
 }
 
 /**
@@ -206,27 +212,17 @@ export function runCommand(id: CommandId, s: AppState, dispatch: Dispatch<Action
       dispatch({ type: 'setSectionPickMode', on: !(s.sectionPickMode && s.sectionPickKind === 'box'), kind: 'box' });
       return;
     case 'togglePlan': {
-      if (s.sectionView?.plan) return dispatch({ type: 'returnToPlan' });
-      if (!s.plan) {
-        const camera = v?.getCamera();
-        if (s.walkMode) runCommand('toggleWalk', s, dispatch, v);
-        // From a section opened elsewhere: the plan it was drawn on.
-        const storeyId = openedSection(s)?.storeyId ?? undefined;
-        dispatch({ type: 'enterPlan', bounds: boundsOfModel(s, v), camera: camera?.ok ? camera.value : null, storeyId });
-        return;
-      }
-      const { camera } = s.plan.previous;
+      if (s.plan) return dispatch({ type: 'show3d' });
+      // From a section: the plan it was drawn on.
+      openPlan(openedSection(s)?.storeyId ?? undefined, s, dispatch, v);
+      return;
+    }
+    case 'closePlan':
       dispatch({ type: 'exitPlan' });
-      v?.setPlanMode?.(false);
-      if (camera) v?.setCamera(camera);
       return;
-    }
-    case 'closeSectionView': {
-      const camera = s.sectionView?.previous.camera;
+    case 'closeSectionView':
       dispatch({ type: 'closeSectionView' });
-      if (camera) v?.setCamera(camera);
       return;
-    }
     case 'toggleColorFilter':
       if (v?.setElementColors) dispatch({ type: 'setColorFilter', on: !s.colorFilter });
       return;

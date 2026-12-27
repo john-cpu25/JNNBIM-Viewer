@@ -39,12 +39,10 @@ export const isSampleMode = () => {
   return new URLSearchParams(window.location.search).get('sample') === '1' || import.meta.env.MODE === 'test';
 };
 
-const lookAtSection = (viewer: ViewerAdapter | null, state: AppState) => {
+const lookAtSection = (viewer: ViewerAdapter | null, state: AppState, animate = true) => {
   const section = openedSection(state);
   return section
-    ? viewer?.lookFrom?.(lineSectionDirection(section.rotation, section.flipped), {
-        stayFlat: state.sectionView!.previous.projection === 'orthographic',
-      })
+    ? viewer?.lookFrom?.(lineSectionDirection(section.rotation, section.flipped), animate)
     : undefined;
 };
 
@@ -61,7 +59,7 @@ export const Viewport = memo(function Viewport({
   /** Viewer to take the models from: this is the second view of the same ones. */
   source?: ViewerAdapter | null;
 }) {
-  const { state, dispatch, viewer, primaryViewer, active, selectedElsewhere } = useApp();
+  const { state, dispatch, viewer, primaryViewer, active, selectedElsewhere, tabs } = useApp();
   const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -300,14 +298,27 @@ export const Viewport = memo(function Viewport({
   useEffect(() => report(viewer?.setProjection(state.projection)), [viewer, state.projection]);
   // After the section effect: the plan is framed to what the section leaves visible.
   const planRotation = state.plan?.north === 'project' ? (state.model.projectRotation ?? 0) : 0;
-  useEffect(() => report(viewer?.setPlanMode?.(inPlan, planRotation, stateRef.current.plan?.camera)), [viewer, inPlan, planRotation]);
+  const look = tabs?.look;
+  useEffect(() => report(viewer?.setPlanMode?.(inPlan, planRotation, look?.camera)), [viewer, inPlan, planRotation]);
   useEffect(() => report(viewer?.setFlatSection?.(flatSection)), [viewer, flatSection]);
   // Also after the section effect, for the same reason. Cropping leaves the view where it is.
   const sectionId = state.sectionView?.id;
   const sectionFlipped = openedSection(state)?.flipped;
+  const before = useRef({ look, inPlan });
   useEffect(() => {
-    if (sectionId) report(lookAtSection(viewer, stateRef.current));
-  }, [viewer, sectionId, sectionFlipped]);
+    const last = before.current;
+    before.current = { look, inPlan };
+    if (look === last.look) {
+      if (sectionId) report(lookAtSection(viewer, stateRef.current));
+      return;
+    }
+    // Another tab: back to where it was looked at, or all of what it shows.
+    if (look?.camera) report(viewer?.setCamera(look.camera, look.animate));
+    else if (sectionId) report(lookAtSection(viewer, stateRef.current, false));
+    else if (!inPlan) report(viewer?.setViewPreset('iso'));
+    // A plan opened from elsewhere frames itself.
+    else if (last.inPlan) report(viewer?.fitToView());
+  }, [viewer, sectionId, sectionFlipped, look]);
   useEffect(() => {
     viewer?.setNavigationSettings?.(state.navigation);
   }, [viewer, state.navigation]);

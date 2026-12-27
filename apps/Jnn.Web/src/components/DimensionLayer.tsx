@@ -70,7 +70,7 @@ function planeGrid(plane: WorkPlane, half: number, center: Vec3): [Vec3, Vec3][]
 
 /** Dimensions and quantities drawn over the model, and the tool that makes dimensions. */
 export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null> }) {
-  const { state, dispatch, viewer, active: paneActive } = useApp();
+  const { state, dispatch, viewer, active: paneActive, tabs } = useApp();
   const { t } = useTranslation();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [cursor, setCursor] = useState<{ client: ScreenPoint; scene: SnapScene; around: boolean } | null>(null);
@@ -195,7 +195,12 @@ export function DimensionLayer({ host }: { host: RefObject<HTMLDivElement | null
   useEffect(() => {
     setDraft(null);
     setCursor(null);
-  }, [active, tool, state.plan === null, state.plan?.storeyId, state.sectionView?.id, drawn?.flipped, options.plane]);
+  }, [active, tool, tabs?.look, state.plan?.storeyId, drawn?.flipped, options.plane]);
+  // A chain ends when its box is unticked, and when the dimension it goes on from is deleted.
+  const chainGone = !!draft?.chain && (!options.chain || !state.dimensions.some((d) => d.id === draft.chain!.id));
+  useEffect(() => {
+    if (chainGone) setDraft(null);
+  }, [chainGone]);
 
   useEffect(() => {
     const el = host.current;

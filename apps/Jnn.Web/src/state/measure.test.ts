@@ -63,7 +63,7 @@ describe('list of measurements', () => {
   });
 
   it('takes the clicks from a section line being drawn', () => {
-    s = reducer(s, { type: 'enterPlan', bounds: { min: [0, 0, 0], max: [10, 10, 10] }, camera: null });
+    s = reducer(s, { type: 'enterPlan', bounds: { min: [0, 0, 0], max: [10, 10, 10] } });
     s = reducer(s, { type: 'setPlan', drawing: true });
     s = reducer(s, { type: 'setMeasurePanelOpen', open: true });
     expect(s.plan!.drawing).toBe(false);

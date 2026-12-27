@@ -28,7 +28,11 @@ async function split(page: Page) {
 }
 
 async function drag(page: Page, testId: string, dx: number, dy: number) {
-  const grip = (await page.getByTestId(testId).getByTestId(/-grip$/).boundingBox())!;
+  // Once it stands still: the view may be on its way to the drawing.
+  const place = async () => JSON.stringify(await page.getByTestId(testId).getByTestId(/-grip$/).boundingBox());
+  let last = '';
+  await expect.poll(async () => last === (last = await place()), { intervals: [250] }).toBe(true);
+  const grip = JSON.parse(last) as { x: number; y: number; width: number; height: number };
   const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
   await page.mouse.move(x, y);
   await page.mouse.down();

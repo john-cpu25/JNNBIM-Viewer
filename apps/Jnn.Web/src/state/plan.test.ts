@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyModel, type JnnModel } from '../domain/model';
 import { runCommand, type CommandId } from '../lib/commands';
-import type { Bounds, CameraState, SectionSpec, ViewerAdapter } from '../viewer/ViewerAdapter';
+import type { Bounds, SectionSpec, ViewerAdapter } from '../viewer/ViewerAdapter';
 import type { SavedSection } from '../lib/savedSections';
 import { loadViewRanges } from '../lib/viewRange';
 import { createInitialState, openedSection, reducer, type AppState } from './store';
@@ -16,13 +16,12 @@ const model: JnnModel = {
   ],
 };
 const bounds: Bounds = { min: [-50, -70, -11], max: [55, 23, 27] };
-const camera: CameraState = { position: [1, 2, 3], target: [0, 0, 0], projection: 'perspective' };
 const before: SectionSpec = { kind: 'plane', axis: 'x', offset: 5, flipped: false };
 
 const enter = () => {
   let s = createInitialState(model, 'light');
   s = reducer(s, { type: 'setSection', section: before });
-  return reducer(s, { type: 'enterPlan', bounds, camera });
+  return reducer(s, { type: 'enterPlan', bounds });
 };
 const cutTop = (s: ReturnType<typeof enter>) => (s.section?.kind === 'box' ? s.section.max[2] : NaN);
 
@@ -58,9 +57,10 @@ describe('flat plan', () => {
     expect(enter().plan).toMatchObject({ cutHeight: -0.4, depth: 2 });
   });
 
-  it('gives back the section and projection when closed', () => {
-    const s = reducer(enter(), { type: 'exitPlan' });
-    expect(s).toMatchObject({ plan: null, section: before, projection: 'perspective' });
+  it('leaves a plain 3D view when closed', () => {
+    for (const type of ['exitPlan', 'show3d'] as const) {
+      expect(reducer(enter(), { type })).toMatchObject({ plan: null, section: null, projection: 'perspective' });
+    }
   });
 
   it('ends when something else takes over the section', () => {
@@ -69,7 +69,7 @@ describe('flat plan', () => {
   });
 
   it('works without storeys', () => {
-    const s = reducer(createInitialState({ ...model, storeys: [] }, 'light'), { type: 'enterPlan', bounds, camera: null });
+    const s = reducer(createInitialState({ ...model, storeys: [] }, 'light'), { type: 'enterPlan', bounds });
     expect(s.plan?.storeyId).toBeNull();
     expect(cutTop(s)).toBeCloseTo(1.2);
   });
@@ -132,12 +132,11 @@ describe('sections of a building that stands at an angle to its file', () => {
 });
 
 describe('section drawn on a plan', () => {
-  const planCamera: CameraState = { position: [0, 0, 100], target: [0, 0, 0], projection: 'orthographic', viewHeight: 20 };
   const section = (over: Partial<SavedSection> = {}): SavedSection => ({
     id: 'a', name: 'Section 1', from: [-10, 5, 0], to: [20, 5, 0], rotation: 0, flipped: false,
     depth: loadViewRanges().sectionDepth, heights: null, storeyId: 'g', ...over,
   });
-  const open = (s: AppState, id = 'a') => reducer(s, { type: 'openSection', id, bounds, camera: planCamera });
+  const open = (s: AppState, id = 'a') => reducer(s, { type: 'openSection', id, bounds });
   const draw = () => open(reducer(reducer(enter(), { type: 'setPlan', drawing: true }), { type: 'addSection', section: section() }));
   const flip = (s: AppState) => reducer(s, { type: 'updateSection', id: 'a', patch: { flipped: true } });
 
@@ -160,15 +159,9 @@ describe('section drawn on a plan', () => {
     expect(deep(s, null).section).toMatchObject({ max: [20, 24, 28] });
   });
 
-  it('goes back to the same plan at the same place, no longer drawing', () => {
-    const s = reducer(reducer(draw(), { type: 'setProjection', projection: 'perspective' }), { type: 'returnToPlan' });
-    expect(s).toMatchObject({ sectionView: null, projection: 'orthographic', plan: { storeyId: 'g', drawing: false, camera: planCamera } });
-    expect(cutTop(s)).toBeCloseTo(-0.85);
-    expect(reducer(s, { type: 'exitPlan' })).toMatchObject({ section: before, projection: 'perspective' });
-  });
-
-  it('gives back the 3D view when closed, and ends when another section is made', () => {
-    expect(reducer(draw(), { type: 'closeSectionView' })).toMatchObject({ sectionView: null, plan: null, section: before, projection: 'perspective' });
+  it('leaves a plain 3D view when closed, and ends when another section is made', () => {
+    expect(draw().projection).toBe('orthographic');
+    expect(reducer(draw(), { type: 'closeSectionView' })).toMatchObject({ sectionView: null, plan: null, section: null, projection: 'perspective' });
     expect(reducer(draw(), { type: 'setSection', section: before }).sectionView).toBeNull();
   });
 
@@ -179,30 +172,26 @@ describe('section drawn on a plan', () => {
     expect(s.sections).toHaveLength(1);
     const again = createInitialState(model, 'light');
     expect(again.sections).toEqual([section({ heights: [0, 6], name: 'Lift' })]);
-    // Opened from the list, it goes back to the 3D view it was opened from.
     const opened = open(again);
     expect(openedSection(opened)).toMatchObject({ name: 'Lift', bounds });
     expect(opened.section).toMatchObject({ max: [20, 24, 6] });
-    expect(reducer(opened, { type: 'closeSectionView' })).toMatchObject({ section: null, sectionView: null, projection: 'perspective' });
   });
 
-  it('opens another section in its place, and still knows the way back', () => {
+  it('opens another section in its place', () => {
     const s = open(reducer(draw(), { type: 'addSection', section: section({ id: 'b', from: [0, 0, 0], to: [4, 0, 0] }) }), 'b');
     expect(s.section).toMatchObject({ min: [0, 0, -12] });
-    expect(reducer(s, { type: 'returnToPlan' }).plan?.storeyId).toBe('g');
-    expect(reducer(s, { type: 'closeSectionView' }).section).toEqual(before);
   });
 
   it('closes when the section is deleted', () => {
     const s = reducer(draw(), { type: 'deleteSection', id: 'a' });
-    expect(s).toMatchObject({ sections: [], sectionView: null, section: before });
+    expect(s).toMatchObject({ sections: [], sectionView: null, section: null });
     expect(createInitialState(model, 'light').sections).toEqual([]);
   });
 
   it('opens a plan from a section that was not opened from one', () => {
     let s = open(reducer(createInitialState(model, 'light'), { type: 'addSection', section: section({ storeyId: '1' }) }));
-    runCommand('togglePlan', s, (a) => (s = reducer(s, a)), { getCamera: () => ({ ok: true, value: camera }), getModelBounds: () => ({ ok: true, value: bounds }), capabilities: new Set(['plan']) } as unknown as ViewerAdapter);
-    expect(s).toMatchObject({ sectionView: null, plan: { storeyId: '1', previous: { section: null, projection: 'perspective' } } });
+    runCommand('togglePlan', s, (a) => (s = reducer(s, a)), { getModelBounds: () => ({ ok: true, value: bounds }), capabilities: new Set(['plan']) } as unknown as ViewerAdapter);
+    expect(s).toMatchObject({ sectionView: null, plan: { storeyId: '1' } });
   });
 });
 
@@ -213,7 +202,7 @@ describe('crop of a plan', () => {
     expect(s.section).toMatchObject({ min: [0, 0, expect.any(Number)], max: [10, 8, expect.any(Number)] });
     s = reducer(s, { type: 'setPlan', storeyId: '1' });
     expect(s.section).toMatchObject({ min: [0, 0, expect.any(Number)] });
-    s = reducer(reducer(s, { type: 'exitPlan' }), { type: 'enterPlan', bounds, camera });
+    s = reducer(reducer(s, { type: 'exitPlan' }), { type: 'enterPlan', bounds });
     expect(s.section).toMatchObject({ max: [10, 8, expect.any(Number)] });
     expect(reducer(s, { type: 'setPlanCrop', crop: null }).section).toMatchObject({ min: [-51, -71, expect.any(Number)] });
   });

@@ -287,9 +287,8 @@ export interface ViewerAdapter {
   setPlanMode?(on: boolean, rotation?: number, camera?: CameraState | null): AdapterResult;
   /**
    * Flat view from `direction` (from the target to the camera) of what the section leaves.
-   * Turning away brings perspective back, unless `stayFlat`.
    */
-  lookFrom?(direction: Vec3, options?: { stayFlat?: boolean }): AdapterResult;
+  lookFrom?(direction: Vec3, animate?: boolean): AdapterResult;
   /** Locks the camera to the direction it has while a drawn section is open: dragging only moves the drawing. */
   setFlatSection?(on: boolean): AdapterResult;
   /** Point at height `z` under a client pixel. */

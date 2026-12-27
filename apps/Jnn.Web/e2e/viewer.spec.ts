@@ -53,7 +53,7 @@ test('ctrl-click adds to selection; click on empty space clears', async ({ page 
   await expect.poll(() => selection(page)).toEqual([roof, door]);
   await expect(page.getByTestId('multi-properties')).toContainText('2 elements');
   const host = (await page.getByTestId('viewer-host').boundingBox())!;
-  await page.mouse.click(host.x + 30, host.y + host.height - 30); // empty background
+  await page.mouse.click(host.x + 30, host.y + 60); // empty background, clear of the toolbar
   await expect.poll(() => selection(page)).toEqual([]);
 });
 
@@ -80,7 +80,7 @@ test('hide / isolate / show all via keyboard and toolbar', async ({ page }) => {
   await page.keyboard.press('h');
   await expect(page.getByTestId('status-visible')).toContainText('277');
   expect((await debugState(page)).visibleCount).toBe(277);
-  await page.getByRole('button', { name: 'Show all' }).click();
+  await page.getByTestId('viewer-toolbar').getByRole('button', { name: 'Show all' }).click();
   await expect(page.getByTestId('status-visible')).toContainText('278');
 
   await page.getByLabel('Search elements').fill('duct supply');

@@ -4,6 +4,7 @@ import {
   Map as MapIcon,
   Box,
   Camera,
+  Columns2,
   Crosshair,
   Eye,
   EyeOff,
@@ -17,7 +18,6 @@ import {
   ScanSearch,
   Scissors,
   SquareDashed,
-  SquareX,
   View,
   XCircle,
 } from 'lucide-react';
@@ -177,9 +177,9 @@ export function Toolbar({ compact }: { compact: boolean }) {
           <LevelsDropdown />
         </>
       )}
+      <Divider vertical />
       {other && (
         <>
-          <Divider vertical />
           <IconButton
             icon={ScanSearch}
             label={t(state.followSelection ? 'split.followOn' : 'split.followOff')}
@@ -187,8 +187,18 @@ export function Toolbar({ compact }: { compact: boolean }) {
             onClick={() => dispatch({ type: 'setFollowSelection', on: !state.followSelection })}
             data-testid="pane-follow"
           />
-          <IconButton icon={SquareX} label={t('split.closePane')} onClick={() => toggleSplit?.()} data-testid="pane-close" />
         </>
+      )}
+      {!compact && (
+        <IconButton
+          icon={Columns2}
+          label={t(other ? 'split.closePane' : 'split.open')}
+          shortcut="D"
+          active={other !== null}
+          disabled={!toggleSplit}
+          onClick={() => toggleSplit?.()}
+          data-testid={other ? 'pane-close' : 'pane-split'}
+        />
       )}
       {hasSel && (
         <>

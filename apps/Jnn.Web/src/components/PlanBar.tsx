@@ -96,7 +96,7 @@ export function PlanBar() {
         icon={X}
         label={t('plan.exit')}
         size="sm"
-        onClick={() => runCommand('togglePlan', state, dispatch, viewer)}
+        onClick={() => runCommand('closePlan', state, dispatch, viewer)}
         data-testid="plan-exit"
       />
     </div>

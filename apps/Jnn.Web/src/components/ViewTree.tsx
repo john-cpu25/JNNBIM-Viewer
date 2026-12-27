@@ -4,7 +4,7 @@ import { useApp } from '../state/AppContext';
 import type { FiledId } from '../state/store';
 import { useTranslation } from '../i18n';
 import { cn } from '../lib/cn';
-import { openSection, runCommand } from '../lib/commands';
+import { openSection } from '../lib/commands';
 import type { SavedSection } from '../lib/savedSections';
 import type { SavedView } from '../lib/savedViews';
 import { allFolders, folderName, folderTree, freeFolder, isWithin, nameOf, parentOf, pathIn, type FolderNode } from '../lib/viewFolders';
@@ -116,11 +116,7 @@ export function ViewTree({
     dispatch(item.kind === 'view' ? { type: 'renameSavedView', id: item.id, name } : { type: 'updateSection', id: item.id, patch: { name } });
   };
   const remove = (item: Item) => {
-    if (item.kind === 'section') {
-      if (state.sectionView?.id === item.id) runCommand('closeSectionView', state, dispatch, viewer);
-      dispatch({ type: 'deleteSection', id: item.id });
-      return;
-    }
+    if (item.kind === 'section') return dispatch({ type: 'deleteSection', id: item.id });
     dispatch({ type: 'deleteSavedView', id: item.id });
     dispatch({ type: 'notify', tone: 'info', text: t('savedViews.deleted') });
   };
